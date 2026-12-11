@@ -1,0 +1,5 @@
+// Shared settings for the demo
+{attribute 'qualified_only'}
+VAR_GLOBAL CONSTANT
+	MaxItems	: INT := 16;
+END_VAR

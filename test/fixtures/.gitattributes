@@ -1,0 +1,2 @@
+# Fixtures are exact bytes: BOMs, CRLF and missing final newlines are the point.
+* -text

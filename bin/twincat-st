@@ -1,0 +1,15 @@
+#!/bin/sh
+# twincat-st -- a TwinCAT object file's ST view, from the command line.
+#
+#   twincat-st show FILE          print FILE's ST view
+#   twincat-st write FILE < VIEW  rewrite FILE from a view on stdin
+#
+# Needs only Emacs (31 or later; $EMACS, default `emacs') and this
+# checkout.  Exits non-zero with the reason, writing nothing, when the
+# arguments are bad or the view can't be mapped back.
+
+self=$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")
+root=$(cd "$(dirname "$self")/.." && pwd) || exit 2
+exec "${EMACS:-emacs}" -Q --batch -L "$root" \
+     --eval '(setq load-prefer-newer t)' -l twincat-st \
+     -f twincat-st-batch "$@"

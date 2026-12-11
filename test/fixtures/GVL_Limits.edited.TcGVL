@@ -1,0 +1,10 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4026.21">
+  <GVL Name="GVL_Limits" Id="{c4e6a8b0-2d3f-4a5b-9c6d-7e8f9a0b1c2d}">
+    <Declaration><![CDATA[VAR_GLOBAL
+	tankHigh	: REAL := 90.0;	// percent, lowered
+	tankLow		: REAL := 5.0;
+END_VAR
+]]></Declaration>
+  </GVL>
+</TcPlcObject>

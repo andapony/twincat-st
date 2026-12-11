@@ -1,0 +1,4 @@
+VAR_GLOBAL
+	tankHigh	: REAL := 90.0;	// percent, lowered
+	tankLow		: REAL := 5.0;
+END_VAR

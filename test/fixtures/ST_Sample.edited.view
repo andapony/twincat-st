@@ -1,0 +1,7 @@
+TYPE ST_Sample :
+STRUCT
+	reading	: REAL;	// last value
+	valid	: BOOL;
+	samples	: UDINT;	// how many readings
+END_STRUCT
+END_TYPE
