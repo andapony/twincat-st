@@ -44,3 +44,17 @@ log or commit message.**  This repository is public; the corpus
 (athanor, PLC-Template, Skid-VirtualCommissioning) is company code.
 Fixtures are written by hand.  Corpus failures name the file and
 section only.
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues on `andapony/twincat-st`, via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default triage labels, each named for its role. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
