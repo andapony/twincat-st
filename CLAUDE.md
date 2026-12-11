@@ -3,9 +3,11 @@
 Edit TwinCAT 3 PLC object files (`.TcPOU`, `.TcDUT`, `.TcGVL`,
 `.TcIO`) in Emacs as plain Structured Text, with the XML hidden and
 rewritten on save so that TwinCAT XAE cannot tell another tool was
-used.  `docs/spec.md` is the specification; every behaviour in it was
-decided on purpose, and links the ticket that holds the reasoning.
-Change it only by a decision, and update it in the same commit.
+used.  The specification is the issue
+[Spec: twincat-st](https://github.com/andapony/twincat-st/issues/1); every
+behaviour in it was decided on purpose, and links the ticket that holds
+the reasoning.  Its tickets are its sub-issues.  The repository holds no
+copy of the spec or of work state: issues do.
 
 ## Layout and loading
 
@@ -26,7 +28,7 @@ no conversion logic of their own.
   `twincat-st--`).
 - **Faces**: Emacs's standard faces only -- define no faces and no
   colours, so Modus and any other theme style everything.  A new face
-  only after discussion (spec §3).
+  only after discussion.
 - Work on bytes: read and write object files with `no-conversion`;
   never let a coding system touch a BOM or a line ending.
 - An unchanged view must write back the identical file.  Every change
@@ -37,7 +39,7 @@ no conversion logic of their own.
 `make check` runs ERT over the synthetic fixtures in `test/fixtures/`,
 and over the real corpus wherever `TWINCAT_ST_CORPUS` names it
 (colon-separated directories).  `make xae-check` runs the XAE
-round-trip check on the VM (spec §6), on demand and before a release.
+round-trip check on the VM, on demand and before a release.
 
 **Never commit a Cetos object file, or quote one in a test, fixture,
 log or commit message.**  This repository is public; the corpus

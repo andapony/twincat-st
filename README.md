@@ -7,7 +7,7 @@ alone: the declaration, each method and property, the body.  Saving
 rewrites only what you changed in the XML, copying every other byte,
 so TwinCAT XAE sees a file it could have written itself.
 
-**Status: specified, not yet built.**  See [`docs/spec.md`](docs/spec.md).
+**Status: specified, not yet built.**  See [Spec: twincat-st](https://github.com/andapony/twincat-st/issues/1).
 
 ## Command line
 

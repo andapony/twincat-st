@@ -6,7 +6,7 @@ How the engineering skills should consume this repo's domain documentation when 
 
 - **`GLOSSARY.md`** at the repo root.
 - **`docs/adr/`**: read ADRs that touch the area you're about to work in.
-- **`docs/spec.md`**: the specification; every behaviour in it was decided on purpose.
+- **[Spec: twincat-st](https://github.com/andapony/twincat-st/issues/1)**: the specification, an issue; every behaviour in it was decided on purpose.
 
 If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
 
@@ -19,8 +19,7 @@ This is a single-context repo:
 ├── GLOSSARY.md
 ├── docs/
 │   ├── adr/
-│   ├── agents/
-│   └── spec.md
+│   └── agents/
 ├── twincat-st.el
 └── test/
     └── fixtures/
