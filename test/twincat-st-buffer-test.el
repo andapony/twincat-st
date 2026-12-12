@@ -79,10 +79,13 @@ In BODY, `file' is the copy's name.  Backups are made beside it."
                    (twincat-st-test-bytes (twincat-st-test-fixture "GVL_Limits.TcGVL"))))))
 
 (ert-deftest twincat-st-buffer-test-backup-holds-the-previous-xml ()
-  "Saving makes a backup holding the file's XML from before the save."
+  "Saving makes a backup holding the file's XML from before the first save."
   (twincat-st-buffer-test-visiting "ST_Sample.TcDUT"
     (erase-buffer)
     (insert (twincat-st-test-text (twincat-st-test-sibling "ST_Sample.TcDUT" ".edited.view")))
+    (save-buffer)
+    (goto-char (point-min))
+    (insert "// again\n")
     (save-buffer)
     (should (equal (twincat-st-test-bytes (make-backup-file-name file))
                    (twincat-st-test-bytes (twincat-st-test-fixture "ST_Sample.TcDUT"))))))
@@ -112,11 +115,174 @@ In BODY, `file' is the copy's name.  Backups are made beside it."
     (should (equal (twincat-st-test-bytes file)
                    (twincat-st-test-bytes (twincat-st-test-fixture "PRG_Hold.TcPOU"))))))
 
-(ert-deftest twincat-st-buffer-test-unsupported-object-is-shown-read-only ()
-  "An object file of a kind not supported yet shows as its XML, read-only."
-  (let* ((dir (make-temp-file "twincat-st-test-" t))
-         (file (expand-file-name "FB_Idle.TcPOU" dir))
-         (xml "<?xml version=\"1.0\" encoding=\"utf-8\"?>
+(defun twincat-st-buffer-test-line ()
+  "Return the text of the line at point."
+  (buffer-substring-no-properties (line-beginning-position) (line-end-position)))
+
+(ert-deftest twincat-st-buffer-test-save-re-renders-the-view ()
+  "After a save the buffer shows what a fresh visit would, point kept.
+A needless `(*@ body *)' typed into the view is gone after the save,
+and point stays on the line it was on."
+  (twincat-st-buffer-test-visiting "FB_Blinker.TcPOU"
+    (let ((view (buffer-string)))
+      (goto-char (point-min))
+      (re-search-forward "^END_VAR\n\\(?:.*\n\\)*?\\(timer(\\)")
+      (goto-char (match-beginning 1))
+      (insert "(*@ body *)\n")
+      (forward-char 3)
+      (save-buffer)
+      (should (equal (buffer-string) view))
+      (should (equal (twincat-st-buffer-test-line)
+                     "timer(IN := enable AND NOT timer.Q, PT := T#500MS);"))
+      (should (= (current-column) 3))
+      (should-not (buffer-modified-p)))))
+
+(ert-deftest twincat-st-buffer-test-save-adding-a-marker-keeps-point-and-undo ()
+  "A save that adds `(*@ body *)' keeps point on its line and undo intact."
+  (twincat-st-buffer-test-visiting "FB_Blinker.TcPOU"
+    (let ((view (buffer-string)))
+      (goto-char (point-min))
+      (re-search-forward "^END_VAR\n\\(?:.*\n\\)*?\\(timer(\\)")
+      (goto-char (match-beginning 1))
+      (undo-boundary)
+      (insert "// blinks twice a second\n(*@ body *)\n")
+      (undo-boundary)
+      (save-buffer)
+      (should (equal (twincat-st-buffer-test-line)
+                     "timer(IN := enable AND NOT timer.Q, PT := T#500MS);"))
+      (should (string-search "END_VAR\n// blinks twice a second\n(*@ body *)\ntimer("
+                             (buffer-string)))
+      (should-not (buffer-modified-p))
+      ;; A fresh visit shows the same.
+      (should (equal (buffer-string)
+                     (twincat-st-view (twincat-st-test-bytes file))))
+      (let ((last-command nil))
+        (undo))
+      (should (equal (buffer-string) view)))))
+
+(defun twincat-st-buffer-test-auto-save ()
+  "Auto-save the current buffer now; return its auto-save file's name."
+  (auto-save-mode 1)
+  (do-auto-save t t)
+  buffer-auto-save-file-name)
+
+(ert-deftest twincat-st-buffer-test-auto-save-holds-the-view ()
+  "Auto-saving writes the view's text, not XML, before and after a save."
+  (twincat-st-buffer-test-visiting "FB_Quote.TcPOU"
+    (goto-char (point-min))
+    (insert "// half done ° ]]>\n")
+    (let ((auto-save (twincat-st-buffer-test-auto-save)))
+      (should (equal (twincat-st-test-text auto-save) (buffer-string)))
+      (save-buffer)
+      (should-not (file-exists-p auto-save))
+      (insert "// more ° ]]>\n")
+      (should (equal (twincat-st-buffer-test-auto-save) auto-save))
+      (should (equal (twincat-st-test-text auto-save) (buffer-string)))
+      (delete-file auto-save))))
+
+(ert-deftest twincat-st-buffer-test-recovery-restores-the-view ()
+  "`recover-this-file' restores the auto-saved view over the file on disk.
+The recovered view is left modified, and saving it maps it onto the
+file's bytes as if it had been typed."
+  (twincat-st-buffer-test-visiting "ST_Sample.TcDUT"
+    (erase-buffer)
+    (insert (twincat-st-test-text (twincat-st-test-sibling "ST_Sample.TcDUT" ".edited.view")))
+    (let ((edited (buffer-string))
+          (auto-save (twincat-st-buffer-test-auto-save)))
+      ;; As after a crash: the view unsaved, the auto-save newer.
+      (set-buffer-modified-p nil)
+      (revert-buffer t t)
+      (set-file-times auto-save (time-add (current-time) 10))
+      (cl-letf (((symbol-function 'read-answer) (lambda (&rest _) "yes")))
+        (recover-this-file))
+      (should (eq major-mode 'twincat-st-mode))
+      (should (equal (buffer-string) edited))
+      (should (buffer-modified-p))
+      (save-buffer)
+      (should (equal (twincat-st-test-bytes file)
+                     (twincat-st-test-bytes (twincat-st-test-edited "ST_Sample.TcDUT"))))
+      (when (file-exists-p auto-save) (delete-file auto-save)))))
+
+(defun twincat-st-buffer-test-change-on-disk (file fixture)
+  "Overwrite FILE with FIXTURE's bytes, as another program would."
+  (let ((coding-system-for-write 'no-conversion))
+    (write-region (twincat-st-test-bytes (twincat-st-test-fixture fixture))
+                  nil file nil 'quiet))
+  ;; Make the change visible to modtime checks within the same second.
+  (set-file-times file (time-add (current-time) 10)))
+
+(ert-deftest twincat-st-buffer-test-revert-shows-the-new-view ()
+  "Reverting, as `revert-buffer' and `auto-revert-mode' do, re-renders."
+  (dolist (preserve-modes '(nil t))
+    (twincat-st-buffer-test-visiting "FB_Valve.TcPOU"
+      (goto-char (point-min))
+      (search-forward "\nIF open THEN")
+      (twincat-st-buffer-test-change-on-disk file "FB_Valve.edited.TcPOU")
+      (revert-buffer t t preserve-modes)
+      (should (eq major-mode 'twincat-st-mode))
+      (when preserve-modes
+        (should (equal (twincat-st-buffer-test-line) "IF open THEN")))
+      (should (equal (buffer-string)
+                     (twincat-st-test-text (twincat-st-test-sibling
+                                            "FB_Valve.TcPOU" ".edited.view"))))
+      (should-not (buffer-modified-p))
+      ;; Saving maps the view onto the new file, not the old one.
+      (set-buffer-modified-p t)
+      (save-buffer)
+      (should (equal (twincat-st-test-bytes file)
+                     (twincat-st-test-bytes
+                      (twincat-st-test-fixture "FB_Valve.edited.TcPOU")))))))
+
+(ert-deftest twincat-st-buffer-test-revert-to-an-unsupported-object ()
+  "Reverting to a file of a kind not supported yet shows its XML, read-only."
+  (dolist (preserve-modes '(nil t))
+    (twincat-st-buffer-test-visiting "FB_Valve.TcPOU"
+      (let ((coding-system-for-write 'no-conversion))
+        (write-region twincat-st-buffer-test-unsupported-xml nil file nil 'quiet))
+      (set-file-times file (time-add (current-time) 10))
+      (revert-buffer t t preserve-modes)
+      (should (equal (buffer-string) twincat-st-buffer-test-unsupported-xml))
+      (should buffer-read-only)
+      (should-not (buffer-modified-p)))))
+
+(ert-deftest twincat-st-buffer-test-external-change-asks-before-saving ()
+  "Saving over a file changed on disk since the visit asks first."
+  (load "userlock" nil t)          ; before its function is replaced
+  (twincat-st-buffer-test-visiting "FB_Valve.TcPOU"
+    (twincat-st-buffer-test-change-on-disk file "FB_Valve.edited.TcPOU")
+    (let (asked)
+      (cl-letf (((symbol-function 'ask-user-about-supersession-threat)
+                 (lambda (&rest _) (push 'edit asked)))
+                ((symbol-function 'yes-or-no-p)
+                 (lambda (&rest _) (push 'save asked) nil)))
+        (goto-char (point-max))
+        (insert "// mine\n")
+        (should-error (save-buffer))
+        (should (equal asked '(save edit)))))
+    (should (equal (twincat-st-test-bytes file)
+                   (twincat-st-test-bytes
+                    (twincat-st-test-fixture "FB_Valve.edited.TcPOU"))))))
+
+(ert-deftest twincat-st-buffer-test-xml-opens-read-only-in-nxml ()
+  "The raw-XML command shows the visited file's XML, read-only, in `nxml-mode'."
+  (dolist (fixture '("ST_Sample.TcDUT" "E_Colour.TcDUT")) ; LF, CRLF
+    (twincat-st-buffer-test-visiting fixture
+      (let ((view (current-buffer))
+            (xml (call-interactively #'twincat-st-open-xml)))
+        (unwind-protect
+            (with-current-buffer xml
+              (should (eq major-mode 'nxml-mode))
+              (should buffer-read-only)
+              (should-not (buffer-modified-p))
+              (should (equal (buffer-string)
+                             (decode-coding-string
+                              (twincat-st-test-bytes (twincat-st-test-fixture fixture))
+                              'utf-8-with-signature-dos)))
+              (should (equal (buffer-local-value 'buffer-file-name view) file)))
+          (kill-buffer xml))))))
+
+(defconst twincat-st-buffer-test-unsupported-xml
+  "<?xml version=\"1.0\" encoding=\"utf-8\"?>
 <TcPlcObject Version=\"1.1.0.1\">
   <POU Name=\"FB_Idle\" Id=\"{00000000-0000-4000-8000-000000000000}\" SpecialFunc=\"None\">
     <Declaration><![CDATA[FUNCTION_BLOCK FB_Idle]]></Declaration>
@@ -135,7 +301,14 @@ END_VAR
       </Get>
     </Property>
   </POU>
-</TcPlcObject>"))
+</TcPlcObject>"
+  "An object file of a kind not supported yet: a POU with a property.")
+
+(ert-deftest twincat-st-buffer-test-unsupported-object-is-shown-read-only ()
+  "An object file of a kind not supported yet shows as its XML, read-only."
+  (let* ((dir (make-temp-file "twincat-st-test-" t))
+         (file (expand-file-name "FB_Idle.TcPOU" dir))
+         (xml twincat-st-buffer-test-unsupported-xml))
     (unwind-protect
         (progn
           (let ((coding-system-for-write 'no-conversion))

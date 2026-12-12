@@ -712,22 +712,74 @@ position in VIEW."
   "The visited object file's bytes, as last read or written.
 Saving maps the view onto these.")
 
+(defun twincat-st--holds-xml-p ()
+  "Return non-nil if the buffer holds an object file's XML.
+After `recover-this-file' it holds an auto-saved view instead."
+  (save-excursion
+    (goto-char (point-min))
+    (looking-at-p "\ufeff?<\\?xml")))
+
 (defun twincat-st--visit ()
-  "Replace the visited object file's text in this buffer with its view."
-  (let* ((bytes (twincat-st--read-bytes buffer-file-name))
-         (view (twincat-st-view bytes)))
-    (let ((inhibit-read-only t)
-          (buffer-undo-list t))
-      (erase-buffer)
-      (insert view))
+  "Show the visited object file in this buffer as its view.
+The buffer normally holds the file's XML, which the view replaces.  If
+it holds a view already -- one `recover-this-file' restored, say -- the
+text and its modified state are left alone and only the file's bytes
+are read, for saving to map the view onto."
+  (let ((bytes (twincat-st--read-bytes buffer-file-name)))
+    (when (twincat-st--holds-xml-p)
+      (let ((view (twincat-st-view bytes)))
+        (let ((inhibit-read-only t)
+              (buffer-undo-list t))
+          (erase-buffer)
+          (insert view))
+        (unless (eq buffer-undo-list t)
+          (setq buffer-undo-list nil))
+        (set-buffer-modified-p nil)
+        (setq buffer-saved-size (buffer-size))))
     (setq twincat-st--bytes bytes)
-    (unless (eq buffer-undo-list t)
-      (setq buffer-undo-list nil))
-    (set-buffer-modified-p nil)
     ;; The buffer holds the view's text now, not the file's encoding.
     (setq buffer-file-coding-system 'utf-8-unix)
-    (setq buffer-saved-size (buffer-size))
     (add-hook 'write-contents-functions #'twincat-st--save nil t)))
+
+(defun twincat-st--render (bytes)
+  "Make the buffer show the view of BYTES, as a fresh visit would.
+BYTES become the file's bytes that saving maps the view onto.  Only
+the text that differs is replaced, so point, marks and undo are kept;
+the buffer is left unmodified."
+  (let ((view (twincat-st-view bytes))
+        (buffer (current-buffer))
+        (inhibit-read-only t))
+    (with-temp-buffer
+      (insert view)
+      (let ((source (current-buffer)))
+        (with-current-buffer buffer
+          (replace-region-contents (point-min) (point-max) source))))
+    (setq twincat-st--bytes bytes)
+    (set-buffer-modified-p nil)))
+
+(defvar revert-buffer-preserve-modes)
+
+(defun twincat-st--revert-insert (file-name auto-save-p)
+  "Reread the visited object file, for `revert-buffer'.
+For `revert-buffer-insert-file-contents-function': re-render the view
+from FILE-NAME's bytes.  Reverting from an auto-save file (AUTO-SAVE-P
+non-nil) restores the view it holds; a file this package can no longer
+show as a view is shown as `twincat-st-mode' shows it on a visit."
+  (unless (and (not auto-save-p)
+               twincat-st--bytes
+               (condition-case nil
+                   (let ((bytes (twincat-st--read-bytes file-name)))
+                     ;; The file on disk is the visited one from now:
+                     ;; re-rendering is no edit of a superseded file.
+                     (set-visited-file-modtime)
+                     (twincat-st--render bytes)
+                     t)
+                 (twincat-st-error nil)))
+    (revert-buffer-insert-file-contents--default-function file-name auto-save-p)
+    ;; Have `revert-buffer' run the mode again on what was read, as
+    ;; on a visit, even when it would keep the modes.
+    (when revert-buffer-in-progress
+      (setq revert-buffer-preserve-modes nil))))
 
 (defun twincat-st--save ()
   "Write the view back onto the visited object file.
@@ -749,7 +801,7 @@ a `user-error', writing nothing."
       (with-demoted-errors "Error setting file modes: %S"
         (set-file-modes buffer-file-name (nth 0 setmodes))
         (set-file-extended-attributes buffer-file-name (nth 1 setmodes))))
-    (setq twincat-st--bytes new)
+    (twincat-st--render new)
     ;; `basic-save-buffer' takes this as the buffer's coding system;
     ;; keep the view's, so auto-save writes the view as text.
     (setq last-coding-system-used 'utf-8-unix)
@@ -760,11 +812,14 @@ a `user-error', writing nothing."
   "Major mode for the ST view of a TwinCAT object file.
 Visiting a `.TcPOU', `.TcDUT' or `.TcGVL' file shows its ST view;
 saving maps the view back onto the file, rewriting only what changed.
-An object file of a kind not supported yet is shown as it is,
-read-only."
+After a save, and on `revert-buffer', the view is re-rendered from the
+file.  \\[twincat-st-open-xml] shows the file's XML.  An object file of
+a kind not supported yet is shown as it is, read-only."
   (twincat-st--setup-editing)
   (when (and buffer-file-name
              (string-match-p twincat-st--object-file-regexp buffer-file-name))
+    (setq-local revert-buffer-insert-file-contents-function
+                #'twincat-st--revert-insert)
     (condition-case err
         (twincat-st--visit)
       (twincat-st-unsupported
@@ -775,6 +830,30 @@ read-only."
 
 ;;;###autoload
 (add-to-list 'auto-mode-alist '("\\.Tc\\(?:DUT\\|GVL\\|POU\\)\\'" . twincat-st-mode))
+
+;;;###autoload
+(defun twincat-st-open-xml (file)
+  "Show the object file FILE's XML, read-only, in `nxml-mode'.
+Interactively, FILE is the visited file, or read if the buffer visits
+none.  The XML shows in a buffer of its own that visits no file, so
+the view stays the file's buffer.  Return that buffer."
+  (interactive
+   (list (or buffer-file-name
+             (read-file-name "Object file: " nil nil t))))
+  (let* ((file (expand-file-name file))
+         (buffer (get-buffer-create
+                  (format "%s (XML)" (file-name-nondirectory file)))))
+    (with-current-buffer buffer
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert-file-contents file))
+      (setq default-directory (file-name-directory file))
+      (nxml-mode)
+      (set-buffer-modified-p nil)
+      (setq buffer-read-only t)
+      (goto-char (point-min)))
+    (pop-to-buffer buffer)
+    buffer))
 
 ;;;; Command line
 
