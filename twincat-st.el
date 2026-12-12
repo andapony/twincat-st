@@ -92,9 +92,9 @@
   '(("DUT" . dut) ("GVL" . gvl) ("POU" . pou) ("Itf" . itf))
   "Object element names and the kinds they stand for.")
 
-(defconst twincat-st--section-parts
+(defconst twincat-st--section-elements
   '(("Declaration" . declaration) ("ST" . body))
-  "Elements whose content is a section, and the part each holds.")
+  "Elements whose content is a section, and which section each holds.")
 
 (defun twincat-st--unreadable (format &rest args)
   "Signal `twincat-st-unreadable' with a message from FORMAT and ARGS."
@@ -198,16 +198,16 @@
                                   (list (twincat-st--attribute "Name" attributes)))
                           (record))
                     folders)))
-          (let ((part (cdr (assoc element twincat-st--section-parts))))
+          (let ((which (cdr (assoc element twincat-st--section-elements))))
             (cond
-             ((and part (not empty))
+             ((and which (not empty))
               (let ((close (concat "</" element ">")))
                 (unless (string-search close bytes end)
                   (twincat-st--unreadable "Unclosed <%s>" element))
                 (let ((content-end (string-search close bytes end)))
                   (push (twincat-st--section-create
                          :key (append (delq nil (mapcar #'cadr (reverse (butlast stack 2))))
-                                      (list part))
+                                      (list which))
                          :beg end :end content-end
                          :text (twincat-st--decode
                                 (substring bytes end content-end)))
@@ -272,7 +272,7 @@ They are listed in file order."
             when (and (= (length key) 3) (equal (car key) name))
             collect (cadr key))))
 
-(defun twincat-st--parts (object prefix)
+(defun twincat-st--section-keys (object prefix)
   "Return the keys of a declaration and, if OBJECT has bodies, a body.
 Each key starts with the list PREFIX."
   (cons (append prefix '(declaration))
@@ -283,17 +283,15 @@ Each key starts with the list PREFIX."
 The object's own, then each member's: a method's declaration and
 body, a property's declaration and each accessor's declaration and
 body.  Bodies only if OBJECT has them."
-  (append (if (memq (twincat-st--object-kind object) '(dut gvl))
-              '((declaration))
-            (twincat-st--parts object nil))
+  (append (twincat-st--section-keys object nil)
           (mapcan (lambda (member)
                     (let ((name (twincat-st--member-name member)))
                       (if (eq (twincat-st--member-kind member) 'property)
                           (cons (list name 'declaration)
                                 (mapcan (lambda (accessor)
-                                          (twincat-st--parts object (list name accessor)))
+                                          (twincat-st--section-keys object (list name accessor)))
                                         (twincat-st--accessors object name)))
-                        (twincat-st--parts object (list name)))))
+                        (twincat-st--section-keys object (list name)))))
                   (twincat-st--object-members object))))
 
 (defun twincat-st--check-kind (object)
@@ -377,6 +375,15 @@ object's kind, or nil when no line is such a header."
       (setq i (1+ i) lines (cdr lines)))
     found))
 
+(defun twincat-st--object-closing (kind declaration)
+  "Return the view's closing line for an object of KIND with DECLARATION.
+Nil for a DUT or GVL, whose view has none.  Signals
+`twincat-st-unsupported' for a POU or interface whose declaration has
+no header naming its kind."
+  (and (assq kind twincat-st--closed-kinds)
+       (or (car (twincat-st--closing-line (twincat-st--lines declaration) kind))
+           (signal 'twincat-st-unsupported (list kind)))))
+
 (defun twincat-st-view (bytes)
   "Return the ST view of the object file BYTES, a unibyte string.
 The view is a string with LF line ends, ending in one newline.  A
@@ -390,34 +397,35 @@ not supported yet."
          (kind (twincat-st--object-kind object))
          (declaration (progn (twincat-st--check-kind object)
                              (or (twincat-st--object-text object '(declaration))
-                                 ""))))
-    (if (assq kind twincat-st--closed-kinds)
-        (let ((closing (car (twincat-st--closing-line
-                             (twincat-st--lines declaration) kind))))
-          (unless closing
-            (signal 'twincat-st-unsupported (list kind)))
-          (concat (mapconcat #'identity
-                             (append (twincat-st--object-lines object declaration)
-                                     (list closing))
-                             "\n")
-                  "\n"))
-      (concat (twincat-st--norm declaration) "\n"))))
+                                 "")))
+         (closing (twincat-st--object-closing kind declaration)))
+    (twincat-st--layout declaration
+                        (twincat-st--object-text object '(body))
+                        (mapcar (lambda (member) (twincat-st--member-lines object member))
+                                (twincat-st--object-members object))
+                        closing)))
 
-(defun twincat-st--object-lines (object declaration)
-  "Return the view lines of the POU or interface OBJECT.
-DECLARATION is its declaration.  Without members, the declaration and
-body are paired.  With members, each follows the declaration after a
-blank line, in file order, and the body after another, unless it is
-empty or OBJECT, an interface, has none."
-  (let ((body (twincat-st--object-text object '(body)))
-        (members (twincat-st--object-members object)))
-    (if (null members)
-        (twincat-st--pair declaration body)
-      (append (twincat-st--lines declaration)
-              (mapcan (lambda (member) (cons "" (twincat-st--member-lines object member)))
-                      members)
-              (let ((lines (twincat-st--lines body)))
-                (and lines (cons "" lines)))))))
+(defun twincat-st--layout (declaration body members closing)
+  "Return the view of an object, laid out from its sections and members.
+DECLARATION and BODY are the object's section texts, BODY nil if it
+has none; MEMBERS each member's view lines, in order; CLOSING the
+object's closing line, nil for a DUT or GVL, whose view is its
+declaration alone.  Without members, the declaration and body are
+paired.  With members, each follows the declaration after a blank
+line, and the body after another, unless it is empty or missing."
+  (if (not closing)
+      (concat (twincat-st--norm declaration) "\n")
+    (concat (mapconcat #'identity
+                       (append (if (null members)
+                                   (twincat-st--pair declaration body)
+                                 (append (twincat-st--lines declaration)
+                                         (mapcan (lambda (lines) (cons "" (copy-sequence lines)))
+                                                 members)
+                                         (let ((lines (twincat-st--lines body)))
+                                           (and lines (cons "" lines)))))
+                               (list closing))
+                       "\n")
+            "\n")))
 
 (defun twincat-st--folder-line (folder)
   "Return the view line putting a member in FOLDER, `A\\B'."
@@ -851,13 +859,13 @@ A declaration ends in one newline, a body in none."
 
 (defun twincat-st--splice (bytes beg end edits)
   "Return BYTES from BEG to END with EDITS made, each within BEG and END."
-  (let ((pos beg) parts)
+  (let ((pos beg) pieces)
     (dolist (edit (sort edits :key (lambda (edit) (list (car edit) (cadr edit)))))
-      (push (substring bytes pos (car edit)) parts)
-      (push (cddr edit) parts)
+      (push (substring bytes pos (car edit)) pieces)
+      (push (cddr edit) pieces)
       (setq pos (cadr edit)))
-    (push (substring bytes pos end) parts)
-    (apply #'concat (nreverse parts))))
+    (push (substring bytes pos end) pieces)
+    (apply #'concat (nreverse pieces))))
 
 (defun twincat-st--within (edits element)
   "Return those of EDITS that lie within ELEMENT's lines."
@@ -944,8 +952,8 @@ SECTIONS is an alist of (KEY . TEXT); the declaration under the key
 PREFIX + (declaration), and, if BODIES, the body under PREFIX + (body)
 in an `Implementation'.  EOL is the file's line end."
   (let ((indent (twincat-st--indent depth))
-        (text (lambda (part)
-                (let ((key (append prefix (list part))))
+        (text (lambda (which)
+                (let ((key (append prefix (list which))))
                   (twincat-st--cdata (twincat-st--new-text key (or (cdr (assoc key sections)) ""))
                                      eol)))))
     (concat indent "<Declaration>" (funcall text 'declaration) "</Declaration>" eol

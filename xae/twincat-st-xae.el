@@ -133,85 +133,73 @@ lose their FolderPath attribute."
 (defconst twincat-st-xae--comment "// twincat-st xae-check"
   "The line the body and declaration edits add.")
 
-(defun twincat-st-xae--member-blocks (object)
+(defun twincat-st-xae--member-lines (object)
   "Return OBJECT's members as (NAME . VIEW-LINES), in file order."
   (mapcar (lambda (member)
             (cons (twincat-st--member-name member)
                   (twincat-st--member-lines object member)))
           (twincat-st--object-members object)))
 
-(defun twincat-st-xae--render (kind declaration body blocks closing)
-  "Return the view of an object of KIND made of these parts.
-DECLARATION and BODY are section texts, BLOCKS its members as
-\(NAME . VIEW-LINES), CLOSING its closing line."
-  (if (memq kind '(dut gvl))
-      (concat (twincat-st--norm declaration) "\n")
-    (concat (mapconcat
-             #'identity
-             (append (if blocks
-                         (append (twincat-st--lines declaration)
-                                 (mapcan (lambda (block) (cons "" (copy-sequence (cdr block))))
-                                         blocks)
-                                 (let ((lines (twincat-st--lines body)))
-                                   (and lines (cons "" lines))))
-                       (twincat-st--pair declaration body))
-                     (list closing))
-             "\n")
-            "\n")))
+(defun twincat-st-xae--render (declaration body members closing)
+  "Return the view of an object as `twincat-st-view' lays it out.
+DECLARATION and BODY are section texts, MEMBERS its members as
+\(NAME . VIEW-LINES), CLOSING its closing line, nil for a DUT or GVL."
+  (twincat-st--layout declaration body (mapcar #'cdr members) closing))
 
-(defun twincat-st-xae--new-member (kind lines body)
-  "Return the view lines of a new member: LINES, BODY too if KIND has bodies."
-  (append lines (and (eq kind 'pou) (list body))))
+(defun twincat-st-xae--new-member (bodies lines body)
+  "Return the view lines of a new member: LINES, and BODY if BODIES."
+  (append lines (and bodies (list body))))
 
-(defun twincat-st-xae--add (parts name lines)
-  "Return PARTS, (DECLARATION BODY BLOCKS), with member NAME of LINES last."
-  (list (nth 0 parts) (nth 1 parts) (append (nth 2 parts) (list (cons name lines)))))
+(defun twincat-st-xae--add (contents name lines)
+  "Return CONTENTS, (DECLARATION BODY MEMBERS), with member NAME of LINES last."
+  (list (nth 0 contents) (nth 1 contents) (append (nth 2 contents) (list (cons name lines)))))
 
-(defun twincat-st-xae--edit (edit kind closing parts victim)
-  "Return PARTS, (DECLARATION BODY BLOCKS), with EDIT made, or nil.
-Nil when EDIT doesn't apply to an object of KIND closed by CLOSING.
-VICTIM is the name of the member the delete edit removes, or nil."
-  (pcase-let ((`(,declaration ,body ,blocks) parts)
-              (members (or (eq kind 'itf)
-                           (member closing '("END_FUNCTION_BLOCK" "END_PROGRAM")))))
+(defun twincat-st-xae--edit (edit bodies closing contents victim)
+  "Return CONTENTS, (DECLARATION BODY MEMBERS), with EDIT made, or nil.
+Nil when EDIT doesn't apply to an object closed by CLOSING, with
+bodies if BODIES.  VICTIM is the name of the member the delete edit
+removes, or nil."
+  (pcase-let ((`(,declaration ,body ,members) contents)
+              (takes-members (member closing '("END_FUNCTION_BLOCK" "END_PROGRAM"
+                                               "END_INTERFACE"))))
     (pcase edit
       ('body
-       (and (eq kind 'pou)
+       (and bodies
             (let ((old (twincat-st--norm (or body ""))))
               (list declaration
                     (concat old (if (equal old "") "" "\n") twincat-st-xae--comment)
-                    blocks))))
+                    members))))
       ('declaration
-       (list (concat twincat-st-xae--comment "\n" declaration) body blocks))
+       (list (concat twincat-st-xae--comment "\n" declaration) body members))
       ('method
-       (and members
+       (and takes-members
             (twincat-st-xae--add
-             parts "XaeCheckMethod"
+             contents "XaeCheckMethod"
              (append (twincat-st-xae--new-member
-                      kind '("METHOD XaeCheckMethod : BOOL"
-                             "VAR_INPUT" "\tx\t: INT;" "END_VAR")
+                      bodies '("METHOD XaeCheckMethod : BOOL"
+                               "VAR_INPUT" "\tx\t: INT;" "END_VAR")
                       "XaeCheckMethod := x > 0;")
                      '("END_METHOD")))))
       ('property
-       (and members
+       (and takes-members
             (twincat-st-xae--add
-             parts "XaeCheckProperty"
+             contents "XaeCheckProperty"
              (append '("PROPERTY XaeCheckProperty : INT" "GET")
-                     (twincat-st-xae--new-member kind '("VAR" "END_VAR")
+                     (twincat-st-xae--new-member bodies '("VAR" "END_VAR")
                                                  "XaeCheckProperty := 1;")
                      '("END_GET" "END_PROPERTY")))))
       ('folder
-       (and members
+       (and takes-members
             (twincat-st-xae--add
-             parts "XaeCheckFolded"
+             contents "XaeCheckFolded"
              (append '("{folder 'XaeCheckFolder'}")
-                     (twincat-st-xae--new-member kind '("METHOD XaeCheckFolded : BOOL")
+                     (twincat-st-xae--new-member bodies '("METHOD XaeCheckFolded : BOOL")
                                                  "XaeCheckFolded := FALSE;")
                      '("END_METHOD")))))
       ('delete
-       (and victim (assoc victim blocks)
+       (and victim (assoc victim members)
             (list declaration body
-                  (cl-remove victim blocks :key #'car :test #'equal)))))))
+                  (cl-remove victim members :key #'car :test #'equal)))))))
 
 ;;;; What XAE is asked to do
 
@@ -321,18 +309,17 @@ at the top level that the package put in a folder."
     (mapcar
      (lambda (edit)
        (let* ((declaration (or (twincat-st--object-text object '(declaration)) ""))
-              (closing (car (twincat-st--closing-line
-                             (twincat-st--lines declaration) kind)))
-              (parts (twincat-st-xae--edit
-                      edit kind closing
-                      (list declaration (twincat-st--object-text object '(body))
-                            (twincat-st-xae--member-blocks object))
-                      victim)))
-         (if (not parts)
+              (closing (twincat-st--object-closing kind declaration))
+              (contents (twincat-st-xae--edit
+                         edit (twincat-st--bodies-p object) closing
+                         (list declaration (twincat-st--object-text object '(body))
+                               (twincat-st-xae--member-lines object))
+                         victim)))
+         (if (not contents)
              (list :edit edit :bytes nil :ops nil :unfoldered unfoldered)
            (let* ((new-bytes (twincat-st-write
-                              (apply #'twincat-st-xae--render kind
-                                     (append parts (list closing)))
+                              (apply #'twincat-st-xae--render
+                                     (append contents (list closing)))
                               bytes))
                   (new (twincat-st--read-object new-bytes))
                   (ops (twincat-st-xae--ops object new unfoldered)))

@@ -490,8 +490,8 @@ For `smie-indent-functions'."
 ;; `{folder ...}' line among them) right above its header to its END_
 ;; line.
 
-(cl-defstruct (twincat-st--block (:constructor twincat-st--block))
-  "The object or a member of a view, or the object's body."
+(cl-defstruct (twincat-st--span (:constructor twincat-st--span))
+  "The lines of the object, of a member, or of the object's body in a view."
   name level start header end)
 
 (defconst twincat-st--header-name-regexp
@@ -502,11 +502,11 @@ For `smie-indent-functions'."
           "[ \t]+\\(" twincat-st--identifier "\\)")
   "A header line: group 1 its keyword, group 3 the name it defines.")
 
-(defvar-local twincat-st--blocks-cache nil
-  "(TICK . BLOCKS): the blocks found at `buffer-chars-modified-tick' TICK.")
+(defvar-local twincat-st--spans-cache nil
+  "(TICK . SPANS): the spans found at `buffer-chars-modified-tick' TICK.")
 
 (defun twincat-st--first-line (header)
-  "Return the start of the block whose header line starts at HEADER.
+  "Return the start of the span whose header line starts at HEADER.
 That is the first of the pragma lines right above it, if any."
   (save-excursion
     (goto-char header)
@@ -515,8 +515,8 @@ That is the first of the pragma lines right above it, if any."
       (setq header (point)))
     header))
 
-(defun twincat-st--scan-blocks ()
-  "Return the blocks of the buffer, in order: object, members, body."
+(defun twincat-st--scan-spans ()
+  "Return the spans of the buffer, in order: object, members, body."
   (save-excursion
     (save-restriction
       (widen)
@@ -535,58 +535,58 @@ That is the first of the pragma lines right above it, if any."
                                   (concat "^[ \t]*END_" keyword "\\_>") nil t)
                                  (line-end-position)
                                (point-max)))))
-                  (push (twincat-st--block :name name :level 2
-                                           :start (twincat-st--first-line header)
-                                           :header header :end end)
+                  (push (twincat-st--span :name name :level 2
+                                          :start (twincat-st--first-line header)
+                                          :header header :end end)
                         members)
                   (setq last-end end)
                   (goto-char end)))
                ((not object)
-                (setq object (twincat-st--block :name name :level 1
-                                                :start (twincat-st--first-line header)
-                                                :header header
-                                                :end (point-max))))))))
+                (setq object (twincat-st--span :name name :level 1
+                                               :start (twincat-st--first-line header)
+                                               :header header
+                                               :end (point-max))))))))
         (let ((body
                (when (and object last-end)
                  (goto-char last-end)
                  (forward-line 1)
                  (skip-chars-forward " \t\n")
                  (unless (or (eobp) (looking-at-p twincat-st--reserved-line-regexp))
-                   (twincat-st--block :level 2 :start (line-beginning-position)
-                                      :header (line-beginning-position)
-                                      :end (point-max))))))
+                   (twincat-st--span :level 2 :start (line-beginning-position)
+                                     :header (line-beginning-position)
+                                     :end (point-max))))))
           (delq nil (append (list object) (nreverse members) (list body))))))))
 
-(defun twincat-st--blocks ()
-  "Return the blocks of the buffer, scanning only after a change."
+(defun twincat-st--spans ()
+  "Return the spans of the buffer, scanning only after a change."
   (let ((tick (buffer-chars-modified-tick)))
-    (unless (eql (car twincat-st--blocks-cache) tick)
-      (setq twincat-st--blocks-cache (cons tick (twincat-st--scan-blocks))))
-    (cdr twincat-st--blocks-cache)))
+    (unless (eql (car twincat-st--spans-cache) tick)
+      (setq twincat-st--spans-cache (cons tick (twincat-st--scan-spans))))
+    (cdr twincat-st--spans-cache)))
 
 (defun twincat-st-imenu-create-index ()
   "Return the imenu index: the object, then each member, by name."
-  (cl-loop for block in (twincat-st--blocks)
-           when (twincat-st--block-name block)
-           collect (cons (twincat-st--block-name block)
-                         (twincat-st--block-header block))))
+  (cl-loop for span in (twincat-st--spans)
+           when (twincat-st--span-name span)
+           collect (cons (twincat-st--span-name span)
+                         (twincat-st--span-header span))))
 
 (defun twincat-st-current-member ()
   "Return the name of the member at point, else of the object, or nil."
   (let ((pos (point))
         found)
-    (dolist (block (twincat-st--blocks))
-      (when (and (twincat-st--block-name block)
-                 (<= (twincat-st--block-start block) pos)
-                 (<= pos (twincat-st--block-end block)))
-        (setq found (twincat-st--block-name block))))
+    (dolist (span (twincat-st--spans))
+      (when (and (twincat-st--span-name span)
+                 (<= (twincat-st--span-start span) pos)
+                 (<= pos (twincat-st--span-end span)))
+        (setq found (twincat-st--span-name span))))
     found))
 
 (defun twincat-st--outline-search (&optional bound move backward looking-at)
-  "Find an outline heading: the first line of a block.
+  "Find an outline heading: the first line of a span.
 For `outline-search-function', which see for BOUND, MOVE, BACKWARD
 and LOOKING-AT."
-  (let* ((starts (mapcar #'twincat-st--block-start (twincat-st--blocks)))
+  (let* ((starts (mapcar #'twincat-st--span-start (twincat-st--spans)))
          (start
           (cond
            (looking-at (car (memql (point) starts)))
@@ -612,9 +612,9 @@ and LOOKING-AT."
 
 (defun twincat-st--outline-level ()
   "Return the outline level of the heading at point: 1 the object, 2 else."
-  (let ((block (cl-find (line-beginning-position) (twincat-st--blocks)
-                        :key #'twincat-st--block-start)))
-    (if block (twincat-st--block-level block) 1)))
+  (let ((span (cl-find (line-beginning-position) (twincat-st--spans)
+                       :key #'twincat-st--span-start)))
+    (if span (twincat-st--span-level span) 1)))
 
 ;;;; Setup
 
