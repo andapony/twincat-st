@@ -88,16 +88,39 @@ Every END_ word is a keyword too.")
   '("THIS" "SUPER" "__ISVALIDREF" "__NEW" "__DELETE" "ADR" "SIZEOF")
   "Built-ins, besides the operator REF=.")
 
-(defconst twincat-st--reserved-line-regexp
-  (concat "^[ \t]*\\(?:"
-          (regexp-opt '("END_METHOD" "END_PROPERTY" "GET" "END_GET" "SET" "END_SET"
-                        "END_FUNCTION_BLOCK" "END_PROGRAM" "END_FUNCTION"
-                        "END_INTERFACE"))
-          "\\|{folder[ \t]+'[^'\n]*'[ \t]*}\\)[ \t]*$")
-  "A line the ST view generates, which never reaches the object file.")
+(defun twincat-st--header-regexp (keywords)
+  "Return a regexp for a header line opening one of KEYWORDS.
+Group 1 is the keyword, group 2 the name the line defines.  Modifiers
+may come between them; the line may be indented."
+  (concat "^[ \t]*\\_<\\(" (regexp-opt keywords) "\\)\\_>"
+          "\\(?:[ \t]+" (regexp-opt twincat-st--modifiers) "\\_>\\)*"
+          "[ \t]+\\(" twincat-st--identifier "\\)"))
 
-(defconst twincat-st--body-marker-regexp "^(\\*@ body \\*)[ \t]*$"
-  "The line that separates a declaration from its body in the view.")
+;;;; The view's own lines
+
+;; The writer (twincat-st.el) and highlighting share these.  The writer
+;; is strict: a generated line stands at column 0, in capitals, written
+;; as the view writes it, and any other line is code.
+
+(defconst twincat-st--generated-lines
+  '("END_METHOD" "END_PROPERTY" "GET" "END_GET" "SET" "END_SET"
+    "END_FUNCTION_BLOCK" "END_PROGRAM" "END_FUNCTION" "END_INTERFACE")
+  "The lines the view generates besides `{folder}' lines and the body marker.")
+
+(defconst twincat-st--body-marker "(*@ body *)"
+  "The line separating a declaration and a body where the split rule fails.")
+
+(defconst twincat-st--body-marker-regexp
+  (concat "^" (regexp-quote twincat-st--body-marker) "[ \t]*$")
+  "The body marker line, as the writer takes it.")
+
+(defconst twincat-st--reserved-line-regexp
+  (concat "^[ \t]*\\(?:" (regexp-opt twincat-st--generated-lines)
+          "\\|{folder[ \t]+'[^'\n]*'[ \t]*}\\)[ \t]*$")
+  "A line the ST view generates, as highlighting finds it.
+Deliberately more lenient than the writer: it is also matched indented,
+in any case (font-lock folds case), and a `{folder}' line with any
+spacing, so that a near miss still shows as the view's own line.")
 
 (defun twincat-st--words (words)
   "Return a regexp matching any of WORDS as a whole symbol."
@@ -208,13 +231,10 @@ calls) are all found."
                (0 'font-lock-preprocessor-face t)))
            ;; Level 3: defined names, declared variables, built-ins, calls.
            (3 (,(twincat-st--matcher
-                 (concat "^[ \t]*"
-                         (twincat-st--words (append twincat-st--object-keywords
+                 (twincat-st--header-regexp (append twincat-st--object-keywords
                                                     twincat-st--member-keywords
-                                                    '("ACTION")))
-                         "\\(?:[ \t]+" (twincat-st--words twincat-st--modifiers) "\\)*"
-                         "[ \t]+\\(" id "\\)"))
-               (3 'font-lock-function-name-face)))
+                                                    '("ACTION"))))
+               (2 'font-lock-function-name-face)))
            (3 (,(twincat-st--matcher
                  (concat "\\_<\\(" id "\\)\\(?:[ \t]*,[ \t]*" id "\\)*"
                          "[ \t]*\\(?:AT[ \t]+%[^:\n]*\\)?:\\(?:[^=]\\|$\\)")
@@ -495,12 +515,9 @@ For `smie-indent-functions'."
   name level start header end)
 
 (defconst twincat-st--header-name-regexp
-  (concat "^[ \t]*"
-          (twincat-st--words (append twincat-st--object-keywords
+  (twincat-st--header-regexp (append twincat-st--object-keywords
                                      twincat-st--member-keywords))
-          "\\(?:[ \t]+" (twincat-st--words twincat-st--modifiers) "\\)*"
-          "[ \t]+\\(" twincat-st--identifier "\\)")
-  "A header line: group 1 its keyword, group 3 the name it defines.")
+  "A header line: group 1 its keyword, group 2 the name it defines.")
 
 (defvar-local twincat-st--spans-cache nil
   "(TICK . SPANS): the spans found at `buffer-chars-modified-tick' TICK.")
@@ -525,7 +542,7 @@ That is the first of the pragma lines right above it, if any."
             object members last-end)
         (while (re-search-forward twincat-st--header-name-regexp nil t)
           (let ((keyword (upcase (match-string-no-properties 1)))
-                (name (match-string-no-properties 3))
+                (name (match-string-no-properties 2))
                 (header (line-beginning-position)))
             (when (twincat-st--code-p (match-beginning 1))
               (cond

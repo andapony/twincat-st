@@ -319,8 +319,8 @@ TEXT nil, a section the object lacks, has none either."
 
 (defconst twincat-st--split-header-regexp
   (concat "\\`[ \t]*"
-          (regexp-opt '("FUNCTION_BLOCK" "FUNCTION" "PROGRAM" "METHOD" "PROPERTY"
-                        "INTERFACE" "TYPE" "VAR_GLOBAL"))
+          (regexp-opt (append twincat-st--object-keywords twincat-st--member-keywords
+                              '("VAR_GLOBAL")))
           "\\_>")
   "A line that starts a declaration.")
 
@@ -337,9 +337,6 @@ else through its first header line; with neither it is all of LINES."
                  (string-match-p twincat-st--split-header-regexp line))
         (setq header i)))
     (or last-end header (length lines))))
-
-(defconst twincat-st--body-marker "(*@ body *)"
-  "The line separating a declaration and a body where the split rule fails.")
 
 (defun twincat-st--pair (declaration body)
   "Return the view lines of DECLARATION followed by BODY.
@@ -471,13 +468,13 @@ The message is prefixed with the line number of POS."
 
 (defconst twincat-st--structure-line-regexp
   (concat "^\\(?:"
-          (regexp-opt '("END_METHOD" "END_PROPERTY" "GET" "END_GET" "SET" "END_SET"
-                        "END_FUNCTION_BLOCK" "END_PROGRAM" "END_FUNCTION"
-                        "END_INTERFACE" "(*@ body *)"))
+          (regexp-opt (cons twincat-st--body-marker twincat-st--generated-lines))
           "\\|{folder '[^\n]*'}"
-          "\\|\\(?:METHOD\\|PROPERTY\\)\\_>[^\n]*"
+          "\\|" (regexp-opt twincat-st--member-keywords) "\\_>[^\n]*"
           "\\)[ \t]*$")
-  "A line the view generates, or one that starts a member.")
+  "A line the view generates, or one that starts a member, as the writer takes it.
+Unlike `twincat-st--reserved-line-regexp', for highlighting, it
+matches only at column 0, and is to be matched case-sensitively.")
 
 (defun twincat-st--view-lines (view)
   "Return VIEW's lines as a list of (OFFSET . TEXT), trailing blanks dropped.
@@ -503,10 +500,8 @@ OFFSET is the character offset of the line's start in VIEW."
   kind name folder offset folder-offset sections accessors)
 
 (defconst twincat-st--member-name-regexp
-  (concat "\\`\\(?:METHOD\\|PROPERTY\\)"
-          "\\(?:[ \t]+\\(?:PUBLIC\\|PRIVATE\\|PROTECTED\\|INTERNAL\\|FINAL\\|ABSTRACT\\)\\_>\\)*"
-          "[ \t]+\\([[:alpha:]_][[:alnum:]_]*\\)")
-  "A member's header line; group 1 is the member's name.")
+  (twincat-st--header-regexp twincat-st--member-keywords)
+  "A member's header line; group 2 is the member's name.")
 
 (defun twincat-st--line-role (text)
   "Return what the view line TEXT is to the view's structure.
@@ -598,7 +593,7 @@ OFFSET that line's; without one both are nil and REST is PREFIX."
 KIND, \"method\" or \"property\", names what the line starts."
   (or (let ((case-fold-search t))
         (and (string-match twincat-st--member-name-regexp (cdr header))
-             (match-string 1 (cdr header))))
+             (match-string 2 (cdr header))))
       (twincat-st--refuse view (car header) "`%s' names no %s" (cdr header) kind)))
 
 (defun twincat-st--parse-method (view prefix header inner bodies)
