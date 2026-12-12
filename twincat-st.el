@@ -24,6 +24,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'twincat-st-mode)
 
 ;;;; Errors
 
@@ -336,6 +337,7 @@ a `user-error', writing nothing."
   "Major mode for the ST view of a TwinCAT object file.
 Visiting a `.TcDUT' or `.TcGVL' file shows its ST view; saving maps
 the view back onto the file, rewriting only what changed."
+  (twincat-st--setup-editing)
   (when (and buffer-file-name
              (string-match-p twincat-st--object-file-regexp buffer-file-name))
     (twincat-st--visit)))
