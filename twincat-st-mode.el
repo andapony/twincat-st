@@ -483,6 +483,139 @@ For `smie-indent-functions'."
                  ((looking-at-p twincat-st--case-label-regexp) tab-width)
                  (t (* 2 tab-width))))))))
 
+;;;; Navigation: imenu, outline, which-function
+
+;; All three are built on one scan of the buffer for its object and
+;; members.  A member runs from the first of the pragma lines (its
+;; `{folder ...}' line among them) right above its header to its END_
+;; line.
+
+(cl-defstruct (twincat-st--block (:constructor twincat-st--block))
+  "The object or a member of a view, or the object's body."
+  name level start header end)
+
+(defconst twincat-st--header-name-regexp
+  (concat "^[ \t]*"
+          (twincat-st--words (append twincat-st--object-keywords
+                                     twincat-st--member-keywords))
+          "\\(?:[ \t]+" (twincat-st--words twincat-st--modifiers) "\\)*"
+          "[ \t]+\\(" twincat-st--identifier "\\)")
+  "A header line: group 1 its keyword, group 3 the name it defines.")
+
+(defvar-local twincat-st--blocks-cache nil
+  "(TICK . BLOCKS): the blocks found at `buffer-chars-modified-tick' TICK.")
+
+(defun twincat-st--first-line (header)
+  "Return the start of the block whose header line starts at HEADER.
+That is the first of the pragma lines right above it, if any."
+  (save-excursion
+    (goto-char header)
+    (while (and (zerop (forward-line -1))
+                (looking-at-p "[ \t]*{.*}[ \t]*$"))
+      (setq header (point)))
+    header))
+
+(defun twincat-st--scan-blocks ()
+  "Return the blocks of the buffer, in order: object, members, body."
+  (save-excursion
+    (save-restriction
+      (widen)
+      (goto-char (point-min))
+      (let ((case-fold-search t)
+            object members last-end)
+        (while (re-search-forward twincat-st--header-name-regexp nil t)
+          (let ((keyword (upcase (match-string-no-properties 1)))
+                (name (match-string-no-properties 3))
+                (header (line-beginning-position)))
+            (when (twincat-st--code-p (match-beginning 1))
+              (cond
+               ((member keyword twincat-st--member-keywords)
+                (let ((end (save-excursion
+                             (if (re-search-forward
+                                  (concat "^[ \t]*END_" keyword "\\_>") nil t)
+                                 (line-end-position)
+                               (point-max)))))
+                  (push (twincat-st--block :name name :level 2
+                                           :start (twincat-st--first-line header)
+                                           :header header :end end)
+                        members)
+                  (setq last-end end)
+                  (goto-char end)))
+               ((not object)
+                (setq object (twincat-st--block :name name :level 1
+                                                :start (twincat-st--first-line header)
+                                                :header header
+                                                :end (point-max))))))))
+        (let ((body
+               (when (and object last-end)
+                 (goto-char last-end)
+                 (forward-line 1)
+                 (skip-chars-forward " \t\n")
+                 (unless (or (eobp) (looking-at-p twincat-st--reserved-line-regexp))
+                   (twincat-st--block :level 2 :start (line-beginning-position)
+                                      :header (line-beginning-position)
+                                      :end (point-max))))))
+          (delq nil (append (list object) (nreverse members) (list body))))))))
+
+(defun twincat-st--blocks ()
+  "Return the blocks of the buffer, scanning only after a change."
+  (let ((tick (buffer-chars-modified-tick)))
+    (unless (eql (car twincat-st--blocks-cache) tick)
+      (setq twincat-st--blocks-cache (cons tick (twincat-st--scan-blocks))))
+    (cdr twincat-st--blocks-cache)))
+
+(defun twincat-st-imenu-create-index ()
+  "Return the imenu index: the object, then each member, by name."
+  (cl-loop for block in (twincat-st--blocks)
+           when (twincat-st--block-name block)
+           collect (cons (twincat-st--block-name block)
+                         (twincat-st--block-header block))))
+
+(defun twincat-st-current-member ()
+  "Return the name of the member at point, else of the object, or nil."
+  (let ((pos (point))
+        found)
+    (dolist (block (twincat-st--blocks))
+      (when (and (twincat-st--block-name block)
+                 (<= (twincat-st--block-start block) pos)
+                 (<= pos (twincat-st--block-end block)))
+        (setq found (twincat-st--block-name block))))
+    found))
+
+(defun twincat-st--outline-search (&optional bound move backward looking-at)
+  "Find an outline heading: the first line of a block.
+For `outline-search-function', which see for BOUND, MOVE, BACKWARD
+and LOOKING-AT."
+  (let* ((starts (mapcar #'twincat-st--block-start (twincat-st--blocks)))
+         (start
+          (cond
+           (looking-at (car (memql (point) starts)))
+           (backward (cl-find-if (lambda (start)
+                                   (and (< start (point))
+                                        (or (null bound) (>= start bound))))
+                                 starts :from-end t))
+           (t (cl-find-if (lambda (start)
+                            (and (>= start (point))
+                                 (or (null bound) (<= start bound))))
+                          starts)))))
+    (cond
+     (start
+      (goto-char start)
+      (set-match-data (list start (line-end-position)))
+      (unless (or looking-at backward)
+        (goto-char (line-end-position)))
+      t)
+     (t
+      (when (and move (not looking-at))
+        (goto-char (or bound (if backward (point-min) (point-max)))))
+      nil))))
+
+(defun twincat-st--outline-level ()
+  "Return the outline level of the heading at point: 1 the object, 2 else."
+  (let ((block (cl-find (line-beginning-position) (twincat-st--blocks)
+                        :key #'twincat-st--block-start)))
+    (if block (twincat-st--block-level block) 1)))
+
 ;;;; Setup
 
 (defun twincat-st--setup-editing ()
@@ -506,6 +639,11 @@ For `smie-indent-functions'."
                        ;; its closing line too.
                        unless (eq function #'smie-indent-comment-close)
                        collect function))
+  (setq-local imenu-create-index-function #'twincat-st-imenu-create-index)
+  (setq-local outline-search-function #'twincat-st--outline-search)
+  (setq-local outline-level #'twincat-st--outline-level)
+  (setq-local add-log-current-defun-function #'twincat-st-current-member)
+  (add-hook 'which-func-functions #'twincat-st-current-member nil t)
   (setq-local font-lock-defaults
               '((twincat-st-font-lock-keywords-1
                  twincat-st-font-lock-keywords-1

@@ -394,6 +394,94 @@ DOC is its docstring.  Indentation in LINES is written with tabs."
       (indent-region (point-min) (point-max))
       (should (equal (buffer-string) text)))))
 
+;;;; Navigation
+
+(defmacro twincat-st-mode-test-with-fixture (fixture &rest body)
+  "Run BODY in a `twincat-st-mode' buffer holding the text of FIXTURE."
+  (declare (indent 1))
+  `(with-temp-buffer
+     (insert (twincat-st-test-text (twincat-st-test-fixture ,fixture)))
+     (twincat-st-mode)
+     (goto-char (point-min))
+     ,@body))
+
+(defun twincat-st-mode-test-goto (line)
+  "Move to the start of the first line that is exactly LINE."
+  (goto-char (point-min))
+  (re-search-forward (concat "^" (regexp-quote line) "$"))
+  (beginning-of-line))
+
+(defun twincat-st-mode-test-line ()
+  "Return the text of the current line."
+  (buffer-substring-no-properties (line-beginning-position) (line-end-position)))
+
+(ert-deftest twincat-st-mode-test-imenu-lists-object-and-members ()
+  "imenu lists the object, then each member, at its header line."
+  (twincat-st-mode-test-with-fixture "FB_Editing.st"
+    (let ((index (funcall imenu-create-index-function)))
+      (should (equal (mapcar #'car index) '("FB_Editing" "Spin" "Count" "Reset")))
+      (should (equal (mapcar (lambda (entry)
+                               (save-excursion
+                                 (goto-char (cdr entry))
+                                 (twincat-st-mode-test-line)))
+                             index)
+                     '("FUNCTION_BLOCK FB_Editing EXTENDS FB_Base IMPLEMENTS I_Gadget"
+                       "METHOD PUBLIC Spin : BOOL"
+                       "PROPERTY PUBLIC Count : INT"
+                       "METHOD Reset"))))))
+
+(ert-deftest twincat-st-mode-test-imenu-of-a-dut ()
+  "A DUT's imenu lists its type."
+  (with-temp-buffer
+    (insert "TYPE ST_A :\nSTRUCT\n\tn : INT;\nEND_STRUCT\nEND_TYPE\n")
+    (twincat-st-mode)
+    (should (equal (mapcar #'car (funcall imenu-create-index-function)) '("ST_A")))))
+
+(ert-deftest twincat-st-mode-test-which-function-names-the-member ()
+  "`which-function' names the member at point, else the object."
+  (require 'which-func)
+  (twincat-st-mode-test-with-fixture "FB_Editing.st"
+    (dolist (case '(("\tenable\t: BOOL;\t// run the sequence" . "FB_Editing")
+                    ("{folder 'Api\\Commands'}" . "Spin")
+                    ("\tstep := step + 1;" . "Spin")
+                    ("END_METHOD" . "Spin")
+                    ("Count := step;" . "Count")
+                    ("step := Count;" . "Count")
+                    ("(*@ body *)" . "Reset")
+                    ("Reset();" . "FB_Editing")))
+      (twincat-st-mode-test-goto (car case))
+      (forward-char 1)
+      (should (equal (cons (car case) (which-function)) case)))))
+
+(ert-deftest twincat-st-mode-test-outline-headings ()
+  "Outline headings: the object, each member from its first line, the body."
+  (twincat-st-mode-test-with-fixture "FB_Editing.st"
+    (let (headings)
+      (while (progn (outline-next-heading) (not (eobp)))
+        (push (cons (twincat-st-mode-test-line) (funcall outline-level)) headings))
+      (should (equal (nreverse headings)
+                     '(("{folder 'Api\\Commands'}" . 2)
+                       ("PROPERTY PUBLIC Count : INT" . 2)
+                       ("METHOD Reset" . 2)
+                       ("CASE step OF" . 2))))
+      (goto-char (point-min))
+      (should (outline-on-heading-p))
+      (should (= (funcall outline-level) 1)))))
+
+(ert-deftest twincat-st-mode-test-outline-folds-a-member ()
+  "Hiding a member's subtree hides its lines and nothing of its neighbours."
+  (twincat-st-mode-test-with-fixture "FB_Editing.st"
+    (outline-minor-mode 1)
+    (twincat-st-mode-test-goto "{folder 'Api\\Commands'}")
+    (outline-hide-subtree)
+    (dolist (line '("METHOD PUBLIC Spin : BOOL" "\tstep := step + 1;" "Spin := TRUE;"))
+      (twincat-st-mode-test-goto line)
+      (should (equal (cons line (and (invisible-p (point)) t)) (cons line t))))
+    (dolist (line '("{folder 'Api\\Commands'}" "PROPERTY PUBLIC Count : INT"
+                    "\tenable\t: BOOL;\t// run the sequence"))
+      (twincat-st-mode-test-goto line)
+      (should (equal (cons line (and (invisible-p (point)) t)) (cons line nil))))))
+
 (ert-deftest twincat-st-mode-test-no-faces-or-colours-defined ()
   "The package defines no face and names no colour; the theme styles it."
   (dolist (file (directory-files twincat-st-test-root t "\\`twincat-st.*\\.el\\'"))
