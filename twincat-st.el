@@ -1141,6 +1141,35 @@ created as MEMBERS' `{folder}' lines need them."
                    (twincat-st--new-member object member eol guid))))
              (twincat-st--members-position object)))))
 
+(defun twincat-st--added-bodies (object members)
+  "Return the bodies view MEMBERS add to OBJECT, as Name paths.
+A method new to OBJECT adds (NAME); a property new to it, or an
+accessor new to one of its properties, (NAME ACCESSOR)."
+  (mapcan (lambda (member)
+            (let* ((name (twincat-st--view-member-name member))
+                   (original (cl-find name (twincat-st--object-members object)
+                                      :key #'twincat-st--member-name :test #'equal)))
+              (if (eq (twincat-st--view-member-kind member) 'method)
+                  (and (not original) (list (list name)))
+                (cl-loop for (accessor . _) in (twincat-st--view-member-accessors member)
+                         unless (and original
+                                     (cl-find accessor (twincat-st--member-accessors original)
+                                              :key #'twincat-st--element-name :test #'equal))
+                         collect (list name accessor)))))
+          members))
+
+(defun twincat-st--line-ids-edits (object paths)
+  "Return the edits removing OBJECT's `LineIds' blocks for bodies at PATHS.
+Each of PATHS is a body's Name path below the object, nil for the
+object's own; its block is named by the object's name and the path
+joined by dots.  Names are compared ignoring case, as TwinCAT does."
+  (let ((names (mapcar (lambda (path)
+                         (mapconcat #'identity (cons (twincat-st--object-name object) path) "."))
+                       paths)))
+    (cl-loop for line-ids in (twincat-st--object-line-ids object)
+             when (cl-member (car line-ids) names :test #'string-equal-ignore-case)
+             collect (cl-list* (cadr line-ids) (cddr line-ids) ""))))
+
 (defun twincat-st-write (view bytes)
   "Return the object file BYTES rewritten from the ST VIEW.
 BYTES is the original file as a unibyte string; the result is one
@@ -1149,9 +1178,10 @@ newlines ignored, keeps its original bytes; a changed one is written
 in the file's own line ending, and a changed body's `LineIds' block
 is dropped.  Members are matched by name and follow VIEW's order: a
 member or accessor new to the file is written as XAE writes one, with
-a fresh GUID, and the folders its `{folder}' line names are created; a
-member or accessor VIEW lacks is removed, its element and nothing
-else.  Every other byte is copied.
+a fresh GUID, and the folders its `{folder}' line names are created;
+any `LineIds' block under its body's name, left by one deleted
+before, is dropped.  A member or accessor VIEW lacks is removed, its
+element and nothing else.  Every other byte is copied.
 
 If VIEW can't be mapped back, signals `twincat-st-refused' with data
 \(MESSAGE POSITION), POSITION being the problem's 1-based character
@@ -1161,7 +1191,7 @@ position in VIEW."
                         (twincat-st--parse view object)))
          (texts (car parsed))
          (eol (twincat-st--object-eol object))
-         edits)
+         edits stale)
     (dolist (section (twincat-st--object-sections object))
       (let* ((key (twincat-st--section-key section))
              (new (cdr (assoc key texts))))
@@ -1173,12 +1203,10 @@ position in VIEW."
                             (twincat-st--cdata (twincat-st--new-text key new) eol)))
                 edits)
           (when (eq (car (last key)) 'body)
-            (let ((name (mapconcat #'identity
-                                   (cons (twincat-st--object-name object) (butlast key))
-                                   ".")))
-              (dolist (block (twincat-st--object-line-ids object))
-                (when (equal (car block) name)
-                  (push (cons (cadr block) (cons (cddr block) "")) edits))))))))
+            (push (butlast key) stale)))))
+    (unless (eq (cdr parsed) 'none)
+      (setq stale (append (twincat-st--added-bodies object (cdr parsed)) stale)))
+    (setq edits (append (twincat-st--line-ids-edits object stale) edits))
     (unless (eq (cdr parsed) 'none)
       (setq edits (twincat-st--structure-edits object (cdr parsed) bytes edits)))
     (twincat-st--splice bytes 0 (length bytes) edits)))

@@ -96,12 +96,25 @@
     ("FB_Shape.TcPOU" . "new-root-folder") ; a property into a new top folder
     ("FB_Shape.TcPOU" . "empty-folder")   ; a member out of its folder
     ("FB_Shape.TcPOU" . "reorder")        ; the last member moved first
-    ("FB_Tally.TcPOU" . "add-method")     ; a memberless POU's first member
+    ("FB_Tally.TcPOU" . "add-method")     ; a memberless POU's first member,
+                                          ; dropping its stale `LineIds' block
     ("I_Lamp.TcIO" . "add-method")        ; interface, CRLF, in a new folder
     ("I_Lamp.TcIO" . "add-set"))          ; interface accessor
   "Structural edits, as (FIXTURE . EDIT).
 The view NAME.EDIT.view of FIXTURE NAME.EXT must write NAME.EDIT.EXT,
 in which each fresh GUID is written `{G}'.")
+
+(defconst twincat-st-test-save-sequences
+  '(("FB_Shape.TcPOU" ("FB_Shape.delete-method.view" "FB_Shape.view")
+     "FB_Shape.readd-method.TcPOU")     ; `Grow' deleted, then added again
+    ("FB_Shape.TcPOU" ("FB_Shape.rename-grow.view" "FB_Shape.view")
+     "FB_Shape.readd-method.TcPOU")     ; `Grow' renamed, then renamed back
+    ("FB_Lamp.TcPOU" ("FB_Lamp.delete-get.view" "FB_Lamp.view")
+     "FB_Lamp.readd-get.TcPOU"))        ; `Level''s `GET' deleted, then added
+  "Edits saved one after another, as (FIXTURE VIEWS EXPECTED).
+Each of VIEWS, fixture names, is written onto what the one before it
+wrote, the first onto FIXTURE; the last must write EXPECTED, in which
+each fresh GUID is written `{G}'.")
 
 (defun twincat-st-test-structural-files (edit)
   "Return the view and expected file of the structural EDIT, (FIXTURE . NAME)."

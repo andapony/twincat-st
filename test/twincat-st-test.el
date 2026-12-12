@@ -173,6 +173,20 @@ reads back as the edited view."
                      (cons edit (twincat-st-test-bytes expected))))
       (should (equal (cons edit (twincat-st-view written)) (cons edit view))))))
 
+(ert-deftest twincat-st-test-re-added-member-drops-stale-line-ids ()
+  "A member or accessor added under a name a `LineIds' block holds drops it.
+The block was left over from a deleted one: the body under that name
+changed, and the debugger must not be misled by its counts."
+  (pcase-dolist (`(,fixture ,views ,expected) twincat-st-test-save-sequences)
+    (let* ((original (twincat-st-test-bytes (twincat-st-test-fixture fixture)))
+           (bytes original))
+      (dolist (view views)
+        (setq bytes (twincat-st-write (twincat-st-test-text (twincat-st-test-fixture view))
+                                      bytes)))
+      (should (equal (cons views (twincat-st-test-mask-guids bytes original))
+                     (cons views (twincat-st-test-bytes
+                                  (twincat-st-test-fixture expected))))))))
+
 (ert-deftest twincat-st-test-fresh-guids-differ-from-the-files ()
   "A new member's GUID is fresh: none of the file's, none twice."
   (let* ((bytes (twincat-st-test-bytes (twincat-st-test-fixture "FB_Shape.TcPOU")))
