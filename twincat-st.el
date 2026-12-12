@@ -24,6 +24,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'twincat-st-mode)
 
 ;;;; Errors
 
@@ -500,6 +501,7 @@ Visiting a `.TcPOU', `.TcDUT' or `.TcGVL' file shows its ST view;
 saving maps the view back onto the file, rewriting only what changed.
 An object file of a kind not supported yet is shown as it is,
 read-only."
+  (twincat-st--setup-editing)
   (when (and buffer-file-name
              (string-match-p twincat-st--object-file-regexp buffer-file-name))
     (condition-case err

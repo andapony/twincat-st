@@ -30,6 +30,6 @@ changes, and diffs read as ST:
     *.plcproj text eol=crlf
     *.tsproj text eol=crlf
 
-with, once per machine:
+with, once per machine and with `bin/twincat-st` on your `PATH`:
 
     git config --global diff.twincat-st.textconv "twincat-st show"

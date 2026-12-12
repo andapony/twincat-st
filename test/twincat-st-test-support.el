@@ -21,8 +21,8 @@
   "The root of this checkout.")
 
 (let ((load-prefer-newer t))
-  (load (expand-file-name "twincat-st.el" twincat-st-test-root)
-        nil :nomessage :nosuffix))
+  (dolist (file '("twincat-st-mode.el" "twincat-st.el"))
+    (load (expand-file-name file twincat-st-test-root) nil :nomessage :nosuffix)))
 
 (defun twincat-st-test-fixture (name)
   "Return the absolute file name of fixture NAME."
