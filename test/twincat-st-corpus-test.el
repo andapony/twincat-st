@@ -119,7 +119,7 @@ alist of (KIND . COUNT) for the files of kinds not supported yet;
   "Every object file under the directories is checked."
   (let ((result (twincat-st-corpus-check
                  (list (expand-file-name "fixtures" twincat-st-test-directory)))))
-    (should (equal (plist-get result :checked) 26))
+    (should (equal (plist-get result :checked) 30))
     (should (equal (plist-get result :skipped) nil))
     (should (equal (plist-get result :failures) nil))))
 
@@ -131,17 +131,11 @@ alist of (KIND . COUNT) for the files of kinds not supported yet;
     <Implementation>
       <ST><![CDATA[]]></ST>
     </Implementation>
-    <Property Name=\"Busy\" Id=\"{00000000-0000-4000-8000-000000000001}\">
-      <Declaration><![CDATA[PROPERTY Busy : BOOL]]></Declaration>
-      <Get Name=\"Get\" Id=\"{00000000-0000-4000-8000-000000000002}\">
-        <Declaration><![CDATA[VAR
-END_VAR
-]]></Declaration>
-        <Implementation>
-          <ST><![CDATA[Busy := FALSE;]]></ST>
-        </Implementation>
-      </Get>
-    </Property>
+    <Action Name=\"Tick\" Id=\"{00000000-0000-4000-8000-000000000001}\">
+      <Implementation>
+        <ST><![CDATA[x := x + 1;]]></ST>
+      </Implementation>
+    </Action>
   </POU>
 </TcPlcObject>"
   "An object file of a kind not supported yet.")
@@ -171,7 +165,7 @@ FILES is a list of (NAME . TEXT); NAME may contain directories."
                   (twincat-st-test-text (twincat-st-test-fixture "GVL_Demo.TcGVL"))))
     (let ((result (twincat-st-corpus-check (list dir))))
       (should (equal (plist-get result :checked) 1))
-      (should (equal (plist-get result :skipped) '((property . 2))))
+      (should (equal (plist-get result :skipped) '((pou . 2))))
       (should (equal (plist-get result :failures) nil)))))
 
 (ert-deftest twincat-st-corpus-test-dot-directories-are-not-entered ()
@@ -181,7 +175,7 @@ FILES is a list of (NAME . TEXT); NAME may contain directories."
             (cons ".claude/worktrees/x/PRG_A.TcPOU" twincat-st-corpus-test-pou)
             (cons ".git/PRG_A.TcPOU" twincat-st-corpus-test-pou))
     (should (equal (plist-get (twincat-st-corpus-check (list dir)) :skipped)
-                   '((property . 1))))))
+                   '((pou . 1))))))
 
 (defconst twincat-st-corpus-test-secret "Sekrit_Pump_Interlock"
   "Content that a failure message must never show.")

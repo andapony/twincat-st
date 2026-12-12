@@ -123,17 +123,11 @@ In BODY, `file' is the copy's name.  Backups are made beside it."
     <Implementation>
       <ST><![CDATA[]]></ST>
     </Implementation>
-    <Property Name=\"Busy\" Id=\"{00000000-0000-4000-8000-000000000001}\">
-      <Declaration><![CDATA[PROPERTY Busy : BOOL]]></Declaration>
-      <Get Name=\"Get\" Id=\"{00000000-0000-4000-8000-000000000002}\">
-        <Declaration><![CDATA[VAR
-END_VAR
-]]></Declaration>
-        <Implementation>
-          <ST><![CDATA[Busy := FALSE;]]></ST>
-        </Implementation>
-      </Get>
-    </Property>
+    <Action Name=\"Tick\" Id=\"{00000000-0000-4000-8000-000000000001}\">
+      <Implementation>
+        <ST><![CDATA[x := x + 1;]]></ST>
+      </Implementation>
+    </Action>
   </POU>
 </TcPlcObject>"))
     (unwind-protect

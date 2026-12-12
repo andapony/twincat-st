@@ -257,7 +257,7 @@ supported yet -- added, deleted, renamed, reordered or moved members."
                       "Line 18: method `Stop' changes folder: moving members isn't supported yet"
                       "METHOD PUBLIC Stop")
                      (,ramp ,(concat "PROPERTY Level : INT\nEND_PROPERTY\n\n" ramp)
-                      "Line 23: `PROPERTY Level : INT': properties aren't supported yet"
+                      "Line 23: no property `Level' in the file: adding or renaming members isn't supported yet"
                       "PROPERTY")))
       (should (string-search from original))
       (let* ((view (string-replace from to original))
@@ -266,23 +266,119 @@ supported yet -- added, deleted, renamed, reordered or moved members."
         (should (equal (cons to (nth 2 err))
                        (cons to (1+ (string-search at view)))))))))
 
+(ert-deftest twincat-st-test-edited-property-and-accessor-declarations ()
+  "A property's or accessor's changed declaration rewrites that section alone.
+It ends in one newline, in the file's line ending; no `LineIds' block
+goes, as no body changed."
+  (let* ((lamp (twincat-st-test-bytes (twincat-st-test-fixture "FB_Lamp.TcPOU")))
+         (itf (twincat-st-test-bytes (twincat-st-test-fixture "I_Lamp.TcIO")))
+         (dim-set "<Set Name=\"Set\" Id=\"{c3f0a278-94b5-46d7-a2e3-5e6f708192a3}\">
+        <Declaration><![CDATA[VAR\n")
+         (switch-set "<Set Name=\"Set\" Id=\"{5c89db11-2d4e-4f60-8b1c-e7f8091a2b3c}\">\r
+        <Declaration><![CDATA[VAR\r\n"))
+    (pcase-dolist (`(,bytes ,from ,to ,old ,new)
+                   `((,lamp "PROPERTY PUBLIC Level : INT\n" "PROPERTY PUBLIC Level : DINT\n"
+                            "<![CDATA[PROPERTY PUBLIC Level : INT]]>"
+                            "<![CDATA[PROPERTY PUBLIC Level : DINT\n]]>")
+                     (,lamp "SET\nVAR\nEND_VAR\nbrightness" "SET\nVAR\n\tclamped\t: BOOL;\nEND_VAR\nbrightness"
+                            ,dim-set ,(concat dim-set "\tclamped\t: BOOL;\n"))
+                     (,itf "PROPERTY Level : INT\n" "PROPERTY Level : LINT\n"
+                           "<![CDATA[PROPERTY Level : INT]]>"
+                           "<![CDATA[PROPERTY Level : LINT\r\n]]>")
+                     (,itf "SET\nVAR\n" "SET\nVAR\n\tlocked\t: BOOL;\n"
+                           ,switch-set ,(concat switch-set "\tlocked\t: BOOL;\r\n"))))
+      (let ((view (twincat-st-view bytes)))
+        (should (equal (cl-count-if #'identity (list (string-search from view)
+                                                     (string-search old bytes)))
+                       2))
+        (should (equal (cons to (twincat-st-write (string-replace from to view) bytes))
+                       (cons to (string-replace old new bytes))))))))
+
+(ert-deftest twincat-st-test-interface-without-members ()
+  "An interface without members is its declaration and `END_INTERFACE'."
+  (let ((bytes (encode-coding-string
+                "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?>
+<TcPlcObject Version=\"1.1.0.1\">
+  <Itf Name=\"I_Empty\" Id=\"{00000000-0000-4000-8000-000000000000}\">
+    <Declaration><![CDATA[INTERFACE I_Empty
+// nothing yet
+]]></Declaration>
+  </Itf>
+</TcPlcObject>"
+                'utf-8-unix)))
+    (should (equal (twincat-st-view bytes)
+                   "INTERFACE I_Empty\n// nothing yet\nEND_INTERFACE\n"))
+    (should (equal (twincat-st-write (twincat-st-view bytes) bytes) bytes))))
+
+(defun twincat-st-test-refusals (fixture cases)
+  "Check that FIXTURE's view, edited per CASES, is refused as each says.
+Each case is (FROM TO MESSAGE AT): replacing FROM with TO in the view
+is refused with MESSAGE at the first occurrence of AT."
+  (let* ((bytes (twincat-st-test-bytes (twincat-st-test-fixture fixture)))
+         (original (twincat-st-view bytes)))
+    (pcase-dolist (`(,from ,to ,message ,at) cases)
+      (should (string-search from original))
+      (let* ((view (string-replace from to original))
+             (err (should-error (twincat-st-write view bytes) :type 'twincat-st-refused)))
+        (should (equal (cons to (nth 1 err)) (cons to message)))
+        (should (equal (cons to (nth 2 err))
+                       (cons to (1+ (string-search at view)))))))))
+
+(ert-deftest twincat-st-test-unmappable-property-view-is-refused ()
+  "A view whose properties can't be mapped back is refused at the problem.
+Unbalanced `PROPERTY'/`END_PROPERTY' or `GET'/`END_GET', stray lines,
+a member changing kind, and -- not supported yet -- accessors added,
+deleted or reordered."
+  (let ((dim-get "GET\nVAR\nEND_VAR\nDim := 100 - brightness;\nEND_GET\n")
+        (dim-set "SET\nVAR\nEND_VAR\nbrightness := 100 - Dim;\nEND_SET\n"))
+    (twincat-st-test-refusals
+     "FB_Lamp.TcPOU"
+     `(("Level := brightness;\nEND_GET\n" "Level := brightness;\n"
+        "Line 8: `GET' has no `END_GET'" "GET\nVAR\nEND_VAR\nLevel")
+       ("Level := brightness;\nEND_GET\n" "Level := brightness;\nEND_SET\n"
+        "Line 12: `END_SET' closes no `SET'" "END_SET")
+       ("END_GET\nEND_PROPERTY\n\nPROPERTY Switch" "END_GET\n\nPROPERTY Switch"
+        "Line 7: `PROPERTY PUBLIC Level : INT' has no `END_PROPERTY'" "PROPERTY PUBLIC Level")
+       ("END_IF\n" "END_IF\nEND_GET\n"
+        "Line 47: `END_GET' closes no `GET'" "END_GET\nEND_FUNCTION_BLOCK")
+       ("lit := NOT lit;\n" "lit := NOT lit;\nEND_PROPERTY\n"
+        "Line 42: `END_PROPERTY' closes no `PROPERTY'" "END_PROPERTY\nEND_METHOD")
+       ("Dim := 100 - brightness;\nEND_GET\n" "Dim := 100 - brightness;\nEND_GET\nx();\n"
+        "Line 33: `x();' is outside `GET' and `SET' in property `Dim'" "x();")
+       ("PROPERTY PUBLIC Level : INT\n" "PROPERTY PUBLIC Level : INT\n(*@ body *)\n"
+        "Line 8: `(*@ body *)' is a line the view generates" "(*@ body *)\nGET")
+       ("Level := brightness;\nEND_GET\n" "Level := brightness;\nEND_GET\nGET\nx();\nEND_GET\n"
+        "Line 13: a second `GET' in property `Level'" "GET\nx();")
+       ("END_GET\nEND_PROPERTY\n\nPROPERTY Switch"
+        "END_GET\nSET\nEND_SET\nEND_PROPERTY\n\nPROPERTY Switch"
+        "Line 13: property `Level' has no `SET' in the file: adding accessors isn't supported yet"
+        "SET\nEND_SET")
+       (,dim-get ""
+        "Line 27: property `Dim' lacks its `GET': deleting accessors isn't supported yet"
+        "PROPERTY Dim")
+       (,(concat dim-get dim-set) ,(concat dim-set dim-get)
+        "Line 28: `SET' is out of the file's order in property `Dim'"
+        "SET\nVAR\nEND_VAR\nbrightness")
+       ("PROPERTY Switch : BOOL\nSET\nVAR\nEND_VAR\n// TRUE turns the lamp on\n(*@ body *)\nlit := Switch;\nEND_SET\nEND_PROPERTY\n"
+        "METHOD Switch\nEND_METHOD\n"
+        "Line 15: `Switch' is a property in the file, not a method" "METHOD Switch")))))
+
+(ert-deftest twincat-st-test-unmappable-interface-view-is-refused ()
+  "An interface has no bodies: body text or a marker in its view is refused."
+  (twincat-st-test-refusals
+   "I_Lamp.TcIO"
+   '(("END_SET\nEND_PROPERTY\n" "END_SET\nEND_PROPERTY\n\nx();\n"
+      "Line 28: `x();' belongs to no member: an interface has no body" "x();")
+     ("\tquietly\t: BOOL;\nEND_VAR\n" "\tquietly\t: BOOL;\nEND_VAR\n(*@ body *)\n"
+      "Line 7: `(*@ body *)' is a line the view generates" "(*@ body *)")
+     ("END_INTERFACE\n" "END_PROGRAM\n"
+      "Line 27: the view must end with `END_INTERFACE'" "END_PROGRAM")
+     ("INTERFACE I_Lamp" "FUNCTION_BLOCK I_Lamp"
+      "Line 1: no INTERFACE header" "FUNCTION_BLOCK"))))
+
 (ert-deftest twincat-st-test-unsupported-kind-is-signalled ()
   "Kinds not supported yet are signalled as such, not misread."
-  (let ((bytes (twincat-st-test-pou
-                "FUNCTION_BLOCK P" ""
-                "    <Property Name=\"Busy\" Id=\"{00000000-0000-4000-8000-000000000001}\">
-      <Declaration><![CDATA[PROPERTY Busy : BOOL]]></Declaration>
-      <Get Name=\"Get\" Id=\"{00000000-0000-4000-8000-000000000002}\">
-        <Declaration><![CDATA[VAR
-END_VAR
-]]></Declaration>
-        <Implementation>
-          <ST><![CDATA[Busy := FALSE;]]></ST>
-        </Implementation>
-      </Get>
-    </Property>
-"))
-        (action (twincat-st-test-pou
+  (let ((action (twincat-st-test-pou
                  "FUNCTION_BLOCK P" ""
                  "    <Action Name=\"Tick\" Id=\"{00000000-0000-4000-8000-000000000001}\">
       <Implementation>
@@ -290,14 +386,10 @@ END_VAR
       </Implementation>
     </Action>
 ")))
-    ;; Properties are counted apart from other POUs not supported yet.
-    (should (equal (cdr (should-error (twincat-st-view bytes)
-                                      :type 'twincat-st-unsupported))
-                   '(property)))
-    (should (equal (cdr (should-error (twincat-st-write "" bytes)
-                                      :type 'twincat-st-unsupported))
-                   '(property)))
     (should (equal (cdr (should-error (twincat-st-view action)
+                                      :type 'twincat-st-unsupported))
+                   '(pou)))
+    (should (equal (cdr (should-error (twincat-st-write "" action)
                                       :type 'twincat-st-unsupported))
                    '(pou)))))
 
