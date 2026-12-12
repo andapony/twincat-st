@@ -1,0 +1,7 @@
+PROGRAM PRG_Main
+VAR
+	fbBlinker	: FB_Blinker;
+END_VAR
+fbBlinker(enable := TRUE);
+GVL_Demo.counter := GVL_Demo.counter + 1;
+END_PROGRAM

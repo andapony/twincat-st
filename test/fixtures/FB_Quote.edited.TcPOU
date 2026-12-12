@@ -1,0 +1,14 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_Quote" Id="{4b5c6d7e-8f90-4a1b-ac2d-3e4f5a6b7c8d}" SpecialFunc="None">
+    <Declaration><![CDATA[FUNCTION_BLOCK FB_Quote
+VAR
+	text	: STRING;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[text := 'a[b[1]]]]><![CDATA[>c';
+text := CONCAT(text, ']]]]><![CDATA[>');]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

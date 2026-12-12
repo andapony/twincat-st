@@ -54,9 +54,12 @@
   key beg end text)
 
 ;; KIND is the object element: `dut', `gvl', `pou' or `itf'.  EOL is
-;; the file's line ending, "\n" or "\r\n".
+;; the file's line ending, "\n" or "\r\n".  NAME is the object's
+;; `Name'.  LINE-IDS lists the `LineIds' blocks as (NAME BEG . END),
+;; BEG and END delimiting the block's lines in the original bytes,
+;; indentation and line end included.
 (cl-defstruct (twincat-st--object (:constructor twincat-st--object-create))
-  kind eol sections)
+  kind eol sections name line-ids)
 
 (defconst twincat-st--object-kinds
   '(("DUT" . dut) ("GVL" . gvl) ("POU" . pou) ("Itf" . itf))
@@ -95,7 +98,7 @@
   (when (multibyte-string-p bytes)
     (signal 'wrong-type-argument (list 'unibyte-string-p bytes)))
   (let ((case-fold-search nil)
-        (pos 0) stack kind sections)
+        (pos 0) stack kind name sections line-ids)
     ;; STACK holds (ELEMENT . NAME-ATTRIBUTE) for each open element.
     (while (string-match "<" bytes pos)
       (setq pos (match-beginning 0))
@@ -118,7 +121,8 @@
           (when (and (= (length stack) 1) (not kind))
             (setq kind (or (cdr (assoc element twincat-st--object-kinds))
                            (twincat-st--unreadable
-                            "Unknown object element <%s>" element))))
+                            "Unknown object element <%s>" element))
+                  name (twincat-st--attribute "Name" attributes)))
           (let ((part (cdr (assoc element twincat-st--section-parts))))
             (cond
              ((and part (not empty))
@@ -127,13 +131,25 @@
                   (twincat-st--unreadable "Unclosed <%s>" element))
                 (let ((content-end (string-search close bytes end)))
                   (push (twincat-st--section-create
-                         :key (append (mapcar #'cdr (reverse (butlast stack 2)))
+                         :key (append (delq nil (mapcar #'cdr (reverse (butlast stack 2))))
                                       (list part))
                          :beg end :end content-end
                          :text (twincat-st--decode
                                 (substring bytes end content-end)))
                         sections)
                   (setq end (+ content-end (length close))))))
+             ((and (equal element "LineIds") (not empty))
+              (let ((bol pos)
+                    (close (or (string-search "</LineIds>" bytes end)
+                               (twincat-st--unreadable "Unclosed <LineIds>"))))
+                (while (and (> bol 0) (/= (aref bytes (1- bol)) ?\n))
+                  (setq bol (1- bol)))
+                (setq end (+ close (length "</LineIds>")))
+                (push (cons (twincat-st--attribute "Name" attributes)
+                            (cons bol (if (eq (string-match "\r?\n" bytes end) end)
+                                          (match-end 0)
+                                        end)))
+                      line-ids)))
              ((not empty)
               (push (cons element (twincat-st--attribute "Name" attributes))
                     stack))))
@@ -146,7 +162,9 @@
     (twincat-st--object-create
      :kind kind
      :eol (if (string-search "\r\n" bytes) "\r\n" "\n")
-     :sections (nreverse sections))))
+     :sections (nreverse sections)
+     :name name
+     :line-ids (nreverse line-ids))))
 
 (defun twincat-st--object-text (object key)
   "Return the text of OBJECT's section KEY, or nil if it has none."
@@ -165,21 +183,94 @@
 ;;;; Object file -> ST view
 
 (defun twincat-st--check-kind (object)
-  "Signal `twincat-st-unsupported' unless OBJECT's kind is supported."
-  (unless (memq (twincat-st--object-kind object) '(dut gvl))
-    (signal 'twincat-st-unsupported (list (twincat-st--object-kind object)))))
+  "Signal `twincat-st-unsupported' unless OBJECT's kind is supported.
+A POU is supported when it has a body and no members."
+  (let ((kind (twincat-st--object-kind object))
+        (keys (mapcar #'twincat-st--section-key
+                      (twincat-st--object-sections object))))
+    (unless (or (memq kind '(dut gvl))
+                (and (eq kind 'pou)
+                     (member '(body) keys)
+                     (cl-every (lambda (key) (null (cdr key))) keys)))
+      (signal 'twincat-st-unsupported (list kind)))))
+
+(defun twincat-st--lines (text)
+  "Return the lines of TEXT as the view shows them: none for empty TEXT."
+  (let ((text (twincat-st--norm text)))
+    (and (not (equal text "")) (split-string text "\n"))))
+
+(defconst twincat-st--split-header-regexp
+  (concat "\\`[ \t]*"
+          (regexp-opt '("FUNCTION_BLOCK" "FUNCTION" "PROGRAM" "METHOD" "PROPERTY"
+                        "INTERFACE" "TYPE" "VAR_GLOBAL"))
+          "\\_>")
+  "A line that starts a declaration.")
+
+(defun twincat-st--split (lines)
+  "Return how many of LINES the split rule gives the declaration.
+The declaration runs through its last `END_VAR' (or `END_TYPE'), or
+else through its first header line; with neither it is all of LINES."
+  (let ((case-fold-search t) (i 0) last-end header)
+    (dolist (line lines)
+      (setq i (1+ i))
+      (when (string-match-p "\\`[ \t]*END_\\(?:VAR\\|TYPE\\)\\_>" line)
+        (setq last-end i))
+      (when (and (not header)
+                 (string-match-p twincat-st--split-header-regexp line))
+        (setq header i)))
+    (or last-end header (length lines))))
+
+(defconst twincat-st--body-marker "(*@ body *)"
+  "The line separating a declaration and a body where the split rule fails.")
+
+(defun twincat-st--pair (declaration body)
+  "Return the view lines of DECLARATION followed by BODY.
+They are separated by `twincat-st--body-marker' where the split rule
+would not find the boundary between them, and only there."
+  (let ((dl (twincat-st--lines declaration))
+        (bl (twincat-st--lines body)))
+    (append dl
+            (unless (= (twincat-st--split (append dl bl)) (length dl))
+              (list twincat-st--body-marker))
+            bl)))
+
+(defun twincat-st--closing-line (lines)
+  "Return the line closing a POU whose declaration is among LINES.
+Return (CLOSING . INDEX), INDEX that of the header line naming the
+POU's kind, or nil when no line is such a header."
+  (let ((case-fold-search t) (i 0) found)
+    (while (and lines (not found))
+      (when (string-match "\\`[ \t]*\\(FUNCTION_BLOCK\\|FUNCTION\\|PROGRAM\\)\\_>"
+                          (car lines))
+        (setq found (cons (concat "END_" (upcase (match-string 1 (car lines))))
+                          i)))
+      (setq i (1+ i) lines (cdr lines)))
+    found))
 
 (defun twincat-st-view (bytes)
   "Return the ST view of the object file BYTES, a unibyte string.
 The view is a string with LF line ends, ending in one newline.  A
-DUT's or GVL's view is its declaration alone.  Signals
+DUT's or GVL's view is its declaration alone; a POU's is its
+declaration, its body and a generated closing `END_...' line.  Signals
 `twincat-st-unreadable' if BYTES is not an object file, and
 `twincat-st-unsupported' for a kind not supported yet."
-  (let ((object (twincat-st--read-object bytes)))
-    (twincat-st--check-kind object)
-    (concat (twincat-st--norm (or (twincat-st--object-text object '(declaration))
-                                  ""))
-            "\n")))
+  (let* ((object (twincat-st--read-object bytes))
+         (declaration (progn (twincat-st--check-kind object)
+                             (or (twincat-st--object-text object '(declaration))
+                                 ""))))
+    (if (eq (twincat-st--object-kind object) 'pou)
+        (let ((closing (car (twincat-st--closing-line
+                             (twincat-st--lines declaration)))))
+          (unless closing
+            (signal 'twincat-st-unsupported '(pou)))
+          (concat (mapconcat #'identity
+                             (append (twincat-st--pair
+                                      declaration
+                                      (twincat-st--object-text object '(body)))
+                                     (list closing))
+                             "\n")
+                  "\n"))
+      (concat (twincat-st--norm declaration) "\n"))))
 
 ;;;; ST view -> sections
 
@@ -202,9 +293,65 @@ The message is prefixed with the line number of POS."
           "\\)[ \t]*$")
   "A line the view generates, or one that starts a member.")
 
+(defun twincat-st--view-lines (view)
+  "Return VIEW's lines as a list of (OFFSET . TEXT), trailing blanks dropped.
+OFFSET is the character offset of the line's start in VIEW."
+  (let ((offset 0) lines)
+    (dolist (line (split-string view "\n"))
+      (push (cons offset line) lines)
+      (setq offset (+ offset (length line) 1)))
+    (while (and lines (string-match-p "\\`[ \t]*\\'" (cdar lines)))
+      (pop lines))
+    (nreverse lines)))
+
+(defun twincat-st--parse-pou (view)
+  "Return the sections of the POU VIEW as an alist of (KEY . TEXT).
+Signals `twincat-st-refused' when VIEW can't be mapped back."
+  (let* ((lines (twincat-st--view-lines view))
+         (closing (twincat-st--closing-line (mapcar #'cdr lines)))
+         (last (car (last lines)))
+         (case-fold-search nil)
+         marker)
+    (unless closing
+      (twincat-st--refuse view 0 "no FUNCTION_BLOCK, PROGRAM or FUNCTION header"))
+    (unless (and (< (cdr closing) (1- (length lines)))
+                 (string-match-p (concat "\\`" (car closing) "[ \t]*\\'") (cdr last)))
+      (twincat-st--refuse view (if last (car last) 0)
+                          "the view must end with `%s'" (car closing)))
+    (setq lines (butlast lines))
+    (let ((i 0))
+      (dolist (line lines)
+        (when (string-match twincat-st--reserved-line-regexp (cdr line))
+          (cond
+           ((not (equal (string-trim-right (cdr line)) twincat-st--body-marker))
+            (twincat-st--refuse view (car line)
+                                (if (string-match-p "\\`\\(?:METHOD\\|PROPERTY\\)" (cdr line))
+                                    "`%s': methods and properties aren't supported yet"
+                                  "`%s' is a line the view generates")
+                                (cdr line)))
+           (marker
+            (twincat-st--refuse view (car line) "`%s' may appear only once"
+                                twincat-st--body-marker))
+           (t (setq marker i))))
+        (setq i (1+ i))))
+    (let* ((texts (mapcar #'cdr lines))
+           (split (or marker (twincat-st--split texts))))
+      (list (cons '(declaration)
+                  (mapconcat #'identity (take split texts) "\n"))
+            (cons '(body)
+                  (mapconcat #'identity
+                             (nthcdr (if marker (1+ split) split) texts) "\n"))))))
+
 (defun twincat-st--parse-view (view object)
   "Return VIEW's sections for OBJECT as an alist of (KEY . TEXT).
 Signals `twincat-st-refused' when VIEW can't be mapped onto OBJECT."
+  (if (eq (twincat-st--object-kind object) 'pou)
+      (twincat-st--parse-pou view)
+    (twincat-st--parse-declaration-only view object)))
+
+(defun twincat-st--parse-declaration-only (view object)
+  "Return the DUT or GVL VIEW's sections for OBJECT as an alist.
+Signals `twincat-st-refused' when VIEW holds a line it can't."
   (let ((case-fold-search nil))
     (when (string-match twincat-st--reserved-line-regexp view)
       (twincat-st--refuse view (match-beginning 0)
@@ -236,7 +383,8 @@ A declaration ends in one newline, a body in none."
 BYTES is the original file as a unibyte string; the result is one
 too.  A section whose text in VIEW equals the original's, trailing
 newlines ignored, keeps its original bytes; a changed one is written
-in the file's own line ending.  Every other byte is copied.
+in the file's own line ending, and a changed body's `LineIds' block
+is dropped.  Every other byte is copied.
 
 If VIEW can't be mapped back, signals `twincat-st-refused' with data
 \(MESSAGE POSITION), POSITION being the problem's 1-based character
@@ -245,17 +393,31 @@ position in VIEW."
          (texts (progn (twincat-st--check-kind object)
                        (twincat-st--parse-view view object)))
          (eol (twincat-st--object-eol object))
-         (out bytes))
-    ;; Splice from the last section back, so earlier offsets hold.
-    (dolist (section (reverse (twincat-st--object-sections object)))
+         (out bytes)
+         edits)
+    ;; EDITS holds (BEG END . REPLACEMENT) for each span of BYTES replaced.
+    (dolist (section (twincat-st--object-sections object))
       (let* ((key (twincat-st--section-key section))
              (new (cdr (assoc key texts))))
         (when (and new
                    (not (equal (twincat-st--norm new)
                                (twincat-st--norm (twincat-st--section-text section)))))
-          (setq out (concat (substring out 0 (twincat-st--section-beg section))
-                            (twincat-st--cdata (twincat-st--new-text key new) eol)
-                            (substring out (twincat-st--section-end section)))))))
+          (push (cons (twincat-st--section-beg section)
+                      (cons (twincat-st--section-end section)
+                            (twincat-st--cdata (twincat-st--new-text key new) eol)))
+                edits)
+          (when (eq (car (last key)) 'body)
+            (let ((name (mapconcat #'identity
+                                   (cons (twincat-st--object-name object) (butlast key))
+                                   ".")))
+              (dolist (block (twincat-st--object-line-ids object))
+                (when (equal (car block) name)
+                  (push (cons (cadr block) (cons (cddr block) "")) edits))))))))
+    ;; Splice from the last edit back, so earlier offsets hold.
+    (dolist (edit (sort edits :key #'car :reverse t))
+      (setq out (concat (substring out 0 (car edit))
+                        (cddr edit)
+                        (substring out (cadr edit)))))
     out))
 
 ;;;; Files, as bytes
@@ -281,7 +443,7 @@ position in VIEW."
 ;; `write-contents-functions', which merges and writes the bytes
 ;; itself.
 
-(defconst twincat-st--object-file-regexp "\\.Tc\\(?:DUT\\|GVL\\)\\'"
+(defconst twincat-st--object-file-regexp "\\.Tc\\(?:DUT\\|GVL\\|POU\\)\\'"
   "Names of the object files twincat-st shows as views.")
 
 (defvar-local twincat-st--bytes nil
@@ -334,14 +496,22 @@ a `user-error', writing nothing."
 ;;;###autoload
 (define-derived-mode twincat-st-mode prog-mode "TwinCAT-ST"
   "Major mode for the ST view of a TwinCAT object file.
-Visiting a `.TcDUT' or `.TcGVL' file shows its ST view; saving maps
-the view back onto the file, rewriting only what changed."
+Visiting a `.TcPOU', `.TcDUT' or `.TcGVL' file shows its ST view;
+saving maps the view back onto the file, rewriting only what changed.
+An object file of a kind not supported yet is shown as it is,
+read-only."
   (when (and buffer-file-name
              (string-match-p twincat-st--object-file-regexp buffer-file-name))
-    (twincat-st--visit)))
+    (condition-case err
+        (twincat-st--visit)
+      (twincat-st-unsupported
+       (setq buffer-read-only t)
+       (message "%s: %s, shown read-only"
+                (file-name-nondirectory buffer-file-name)
+                (error-message-string err))))))
 
 ;;;###autoload
-(add-to-list 'auto-mode-alist '("\\.Tc\\(?:DUT\\|GVL\\)\\'" . twincat-st-mode))
+(add-to-list 'auto-mode-alist '("\\.Tc\\(?:DUT\\|GVL\\|POU\\)\\'" . twincat-st-mode))
 
 ;;;; Command line
 

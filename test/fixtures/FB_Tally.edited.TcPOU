@@ -1,0 +1,19 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.12">
+  <POU Name="FB_Tally" Id="{f4051627-3849-4f5a-a6b7-c2d3e4f50617}" SpecialFunc="None">
+    <Declaration><![CDATA[FUNCTION_BLOCK FB_Tally
+VAR
+	n	: INT;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[n := n + 1;
+IF n > 99 THEN
+	n := 0;
+END_IF]]></ST>
+    </Implementation>
+    <LineIds Name="FB_Tally.Clear">
+      <LineId Id="5" Count="0" />
+    </LineIds>
+  </POU>
+</TcPlcObject>

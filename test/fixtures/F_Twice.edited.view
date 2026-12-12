@@ -1,0 +1,8 @@
+FUNCTION F_Twice : INT
+VAR_INPUT
+	n	: INT;
+END_VAR
+// returns 2 * n
+(*@ body *)
+F_Twice := n + n;
+END_FUNCTION

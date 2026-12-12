@@ -1,0 +1,9 @@
+FUNCTION F_Clamp : INT
+VAR_INPUT
+	value	: INT;
+	low	: INT;
+	high	: INT;
+END_VAR
+(* limits[ranges[i]]> are not checked *)
+F_Clamp := MIN(MAX(value, low), high);
+END_FUNCTION

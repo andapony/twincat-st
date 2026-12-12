@@ -31,7 +31,7 @@ In BODY, `file' is the copy's name.  Backups are made beside it."
 
 (ert-deftest twincat-st-buffer-test-visiting-shows-the-view ()
   "Visiting an object file shows its view, unmodified, in the mode."
-  (dolist (fixture twincat-st-test-declaration-fixtures)
+  (dolist (fixture twincat-st-test-fixtures)
     (twincat-st-buffer-test-visiting fixture
       (should (eq major-mode 'twincat-st-mode))
       (should (equal (cons fixture (buffer-string))
@@ -41,7 +41,7 @@ In BODY, `file' is the copy's name.  Backups are made beside it."
 
 (ert-deftest twincat-st-buffer-test-saving-an-edit-writes-the-expected-file ()
   "Editing the view and saving writes the expected bytes."
-  (dolist (fixture twincat-st-test-declaration-fixtures)
+  (dolist (fixture twincat-st-test-fixtures)
     (twincat-st-buffer-test-visiting fixture
       (erase-buffer)
       (insert (twincat-st-test-text (twincat-st-test-sibling fixture ".edited.view")))
@@ -98,6 +98,38 @@ In BODY, `file' is the copy's name.  Backups are made beside it."
     (should (buffer-modified-p))
     (should (equal (twincat-st-test-bytes file)
                    (twincat-st-test-bytes (twincat-st-test-fixture "GVL_Demo.TcGVL"))))))
+
+(ert-deftest twincat-st-buffer-test-unsupported-object-is-shown-read-only ()
+  "An object file of a kind not supported yet shows as its XML, read-only."
+  (let* ((dir (make-temp-file "twincat-st-test-" t))
+         (file (expand-file-name "FB_Idle.TcPOU" dir))
+         (xml "<?xml version=\"1.0\" encoding=\"utf-8\"?>
+<TcPlcObject Version=\"1.1.0.1\">
+  <POU Name=\"FB_Idle\" Id=\"{00000000-0000-4000-8000-000000000000}\" SpecialFunc=\"None\">
+    <Declaration><![CDATA[FUNCTION_BLOCK FB_Idle]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[]]></ST>
+    </Implementation>
+    <Method Name=\"Wait\" Id=\"{00000000-0000-4000-8000-000000000001}\">
+      <Declaration><![CDATA[METHOD Wait]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>"))
+    (unwind-protect
+        (progn
+          (let ((coding-system-for-write 'no-conversion))
+            (write-region xml nil file nil 'quiet))
+          (let ((buffer (find-file-noselect file)))
+            (unwind-protect
+                (with-current-buffer buffer
+                  (should (equal (buffer-string) xml))
+                  (should buffer-read-only)
+                  (should-not (buffer-modified-p)))
+              (kill-buffer buffer))))
+      (delete-directory dir t))))
 
 (provide 'twincat-st-buffer-test)
 ;;; twincat-st-buffer-test.el ends here

@@ -41,7 +41,7 @@ Return (STATUS STDOUT STDERR), STDOUT as bytes, STDERR as text."
 
 (ert-deftest twincat-st-cli-test-show-prints-the-view ()
   "`show FILE' prints FILE's view and exits 0."
-  (dolist (fixture twincat-st-test-declaration-fixtures)
+  (dolist (fixture twincat-st-test-fixtures)
     (should (equal (cons fixture
                          (twincat-st-cli-test-run
                           nil "show" (twincat-st-test-fixture fixture)))
@@ -52,7 +52,7 @@ Return (STATUS STDOUT STDERR), STDOUT as bytes, STDERR as text."
 
 (ert-deftest twincat-st-cli-test-write-rewrites-from-stdin ()
   "`write FILE' rewrites FILE from the view on stdin and exits 0."
-  (dolist (fixture twincat-st-test-declaration-fixtures)
+  (dolist (fixture twincat-st-test-fixtures)
     (twincat-st-test-with-temp-copy file fixture
       (should (equal (car (twincat-st-cli-test-run
                            (twincat-st-test-sibling fixture ".edited.view")

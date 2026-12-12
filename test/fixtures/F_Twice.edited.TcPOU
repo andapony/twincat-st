@@ -1,0 +1,14 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="F_Twice" Id="{c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f}" SpecialFunc="None">
+    <Declaration><![CDATA[FUNCTION F_Twice : INT
+VAR_INPUT
+	n	: INT;
+END_VAR
+// returns 2 * n
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[F_Twice := n + n;]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

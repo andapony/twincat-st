@@ -47,6 +47,19 @@
     "GVL_Limits.TcGVL") ; GVL, CRLF, ProductVersion, declaration ends in a newline
   "Fixtures of declaration-only objects.")
 
+(defconst twincat-st-test-body-fixtures
+  '("FB_Blinker.TcPOU"  ; function block, LF, ProductVersion; edit: body
+    "PRG_Main.TcPOU"    ; program, CRLF, header-only declaration; edit: declaration
+    "F_Clamp.TcPOU"     ; function; edit: `]]>' added to the body
+    "FB_Quote.TcPOU"    ; CRLF, body holding a split `]]>'; edit: body
+    "F_Twice.TcPOU"     ; declaration ending in a comment: the marker
+    "FB_Tally.TcPOU")   ; LineIds, one of them stale; edit: body
+  "Fixtures of POUs with a body and no members.")
+
+(defconst twincat-st-test-fixtures
+  (append twincat-st-test-declaration-fixtures twincat-st-test-body-fixtures)
+  "Every fixture with a view, an edited view and its expected file.")
+
 (defun twincat-st-test-sibling (fixture suffix)
   "Return the fixture named like FIXTURE with its extension replaced.
 SUFFIX replaces the extension, e.g. \".view\" or \".edited.view\"."

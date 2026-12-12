@@ -1,0 +1,6 @@
+FUNCTION_BLOCK FB_Quote
+VAR
+	text	: STRING;
+END_VAR
+text := 'a[b[1]]>c';
+END_FUNCTION_BLOCK

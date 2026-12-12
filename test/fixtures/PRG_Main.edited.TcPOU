@@ -1,0 +1,15 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="PRG_Main" Id="{2e4a6c8e-0b1d-4f3a-9c5e-7a9b1c3d5e7f}" SpecialFunc="None">
+    <Declaration><![CDATA[PROGRAM PRG_Main
+VAR
+	fbBlinker	: FB_Blinker;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[fbBlinker(enable := TRUE);
+GVL_Demo.counter := GVL_Demo.counter + 1;
+]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

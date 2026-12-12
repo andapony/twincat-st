@@ -1,0 +1,7 @@
+FUNCTION_BLOCK FB_Quote
+VAR
+	text	: STRING;
+END_VAR
+text := 'a[b[1]]>c';
+text := CONCAT(text, ']]>');
+END_FUNCTION_BLOCK
