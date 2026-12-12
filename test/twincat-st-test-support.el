@@ -56,8 +56,18 @@
     "FB_Tally.TcPOU")   ; LineIds, one of them stale; edit: body
   "Fixtures of POUs with a body and no members.")
 
+(defconst twincat-st-test-method-fixtures
+  '("FB_Pump.TcPOU"     ; methods in nested folders, a pragma before METHOD,
+                        ; an empty folder; edit: a method's declaration
+    "FB_Valve.TcPOU"    ; CRLF, methods out of name order, LineIds;
+                        ; edit: a method's body
+    "PRG_Hold.TcPOU")   ; program, methods needing the marker, empty
+                        ; body; edit: a method's body after the marker
+  "Fixtures of POUs with methods.")
+
 (defconst twincat-st-test-fixtures
-  (append twincat-st-test-declaration-fixtures twincat-st-test-body-fixtures)
+  (append twincat-st-test-declaration-fixtures twincat-st-test-body-fixtures
+          twincat-st-test-method-fixtures)
   "Every fixture with a view, an edited view and its expected file.")
 
 (defun twincat-st-test-sibling (fixture suffix)

@@ -1,0 +1,48 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4026.12">
+  <POU Name="FB_Valve" Id="{1b6e3a90-4c2f-4d87-b5e1-0a9c7d3f2e58}" SpecialFunc="None">
+    <Declaration><![CDATA[FUNCTION_BLOCK FB_Valve
+VAR
+	open	: BOOL;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[IF open THEN
+	Close();
+END_IF]]></ST>
+    </Implementation>
+    <Method Name="Toggle" Id="{94d0c7b2-6a1e-4f53-8d29-5b3e1c0a7f86}">
+      <Declaration><![CDATA[METHOD Toggle
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[open := NOT open;]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="Close" Id="{2f8a5d1c-9e3b-4a60-b7c4-8d1f6e2a0b93}">
+      <Declaration><![CDATA[METHOD Close
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[open := FALSE;]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="Open" Id="{d7c1e94a-3b6f-4e25-9a08-4c2b7f1d5e30}">
+      <Declaration><![CDATA[METHOD Open : BOOL]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[open := TRUE;
+Open := open;]]></ST>
+      </Implementation>
+    </Method>
+    <LineIds Name="FB_Valve">
+      <LineId Id="2" Count="2" />
+    </LineIds>
+    <LineIds Name="FB_Valve.Close">
+      <LineId Id="2" Count="0" />
+    </LineIds>
+    <LineIds Name="FB_Valve.Open">
+      <LineId Id="2" Count="1" />
+    </LineIds>
+    <LineIds Name="FB_Valve.Toggle">
+      <LineId Id="2" Count="0" />
+    </LineIds>
+  </POU>
+</TcPlcObject>

@@ -160,25 +160,144 @@ A view without it, with text after it, or with another one is refused."
                        (cons view (1+ (string-search at view)))))))))
 
 (ert-deftest twincat-st-test-member-in-memberless-pou-view-is-refused ()
-  "Members aren't supported yet: one typed into a POU's view is refused."
+  "Adding members isn't supported yet: one typed into a POU's view is refused."
   (let* ((bytes (twincat-st-test-bytes (twincat-st-test-fixture "FB_Tally.TcPOU")))
          (view (string-replace "END_VAR\n" "END_VAR\n\nMETHOD Clear\nEND_METHOD\n\n"
                                (twincat-st-view bytes)))
          (err (should-error (twincat-st-write view bytes) :type 'twincat-st-refused)))
     (should (equal (nth 2 err) (1+ (string-search "METHOD Clear" view))))))
 
+(ert-deftest twincat-st-test-edited-method-keeps-its-folder ()
+  "A method's `{folder}' line matching its `FolderPath' writes nothing of it.
+Editing the method's body rewrites that body alone."
+  (let* ((bytes (twincat-st-test-bytes (twincat-st-test-fixture "FB_Pump.TcPOU")))
+         (view (string-replace "running := FALSE;" "running := FALSE;\nspeed := 0.0;"
+                               (twincat-st-view bytes))))
+    (should (string-search "{folder 'Api\\Commands'}\nMETHOD PUBLIC Stop\n" view))
+    (should (equal (twincat-st-write view bytes)
+                   (string-replace "<![CDATA[running := FALSE;]]>"
+                                   "<![CDATA[running := FALSE;\nspeed := 0.0;]]>"
+                                   bytes)))))
+
+(ert-deftest twincat-st-test-blank-lines-between-methods-are-the-views ()
+  "The blank line before each member and before the body is the view's.
+Without them the view still maps back; a further blank line is text."
+  (let* ((bytes (twincat-st-test-bytes (twincat-st-test-fixture "FB_Valve.TcPOU")))
+         (view (twincat-st-view bytes)))
+    (should (equal (twincat-st-write (string-replace "\n\n" "\n" view) bytes) bytes))
+    (should (equal (twincat-st-write (string-replace "END_METHOD\n\nMETHOD Close"
+                                                     "END_METHOD\n\n\nMETHOD Close"
+                                                     view)
+                                     bytes)
+                   (string-replace "<Declaration><![CDATA[METHOD Close"
+                                   "<Declaration><![CDATA[\r\nMETHOD Close"
+                                   bytes)))))
+
+(ert-deftest twincat-st-test-unmappable-method-view-is-refused ()
+  "A view whose members can't be mapped back is refused at the problem.
+Unbalanced `METHOD'/`END_METHOD', stray generated lines, and -- not
+supported yet -- added, deleted, renamed, reordered or moved members."
+  (let* ((bytes (twincat-st-test-bytes (twincat-st-test-fixture "FB_Pump.TcPOU")))
+         (original (twincat-st-view bytes))
+         (stop "{folder 'Api\\Commands'}\nMETHOD PUBLIC Stop\nrunning := FALSE;\nEND_METHOD\n\n")
+         (ramp "{folder 'Internal'}\nMETHOD PRIVATE Ramp : REAL\nVAR_INPUT\n\ttarget\t: REAL;\nEND_VAR\nVAR\n\tstep\t: REAL := 0.5;\nEND_VAR\nRamp := MIN(speed + step, target);\nEND_METHOD\n\n"))
+    (pcase-dolist (`(,from ,to ,message ,at)
+                   `(("Start := TRUE;\nEND_METHOD\n" "Start := TRUE;\n"
+                      "Line 9: `METHOD PUBLIC Start : BOOL' has no `END_METHOD'"
+                      "METHOD PUBLIC Start")
+                     ("target);\nEND_METHOD\n" "target);\n"
+                      "Line 24: `METHOD PRIVATE Ramp : REAL' has no `END_METHOD'"
+                      "METHOD PRIVATE Ramp")
+                     ("END_IF\n" "END_IF\nEND_METHOD\n"
+                      "Line 37: `END_METHOD' closes no `METHOD'"
+                      "END_METHOD\nEND_FUNCTION_BLOCK")
+                     ("FALSE;\nEND_METHOD\n" "FALSE;\nEND_METHOD\nEND_METHOD\n"
+                      "Line 22: `END_METHOD' closes no `METHOD'"
+                      "END_METHOD\n\n{folder 'Internal'}")
+                     ("running := FALSE;\n" "GET\nrunning := FALSE;\n"
+                      "Line 20: `GET' is a line the view generates"
+                      "GET\n")
+                     ("{folder 'Api\\Commands'}\n{attribute 'hide'}\n"
+                      "{attribute 'hide'}\n{folder 'Api\\Commands'}\n"
+                      "Line 8: `{folder 'Api\\Commands'}' belongs directly above a member, above its pragmas"
+                      "{folder 'Api\\Commands'}\nMETHOD PUBLIC Start")
+                     ("END_VAR\nRamp :=" "END_VAR\n(*@ body *)\n(*@ body *)\nRamp :="
+                      "Line 32: `(*@ body *)' may appear only once"
+                      "(*@ body *)\nRamp")
+                     ("END_VAR\n\n{folder 'Api" "END_VAR\n(*@ body *)\n\n{folder 'Api"
+                      "Line 6: `(*@ body *)' is a line the view generates"
+                      "(*@ body *)")
+                     ("METHOD PUBLIC Stop" "METHOD"
+                      "Line 19: `METHOD' names no method"
+                      "METHOD\nrunning")
+                     ("END_METHOD\n\nIF running"
+                      "END_METHOD\n\nMETHOD Peek : INT\nPeek := 1;\nEND_METHOD\n\nIF running"
+                      "Line 34: no method `Peek' in the file: adding or renaming members isn't supported yet"
+                      "METHOD Peek")
+                     ("METHOD PUBLIC Stop" "METHOD PUBLIC Halt"
+                      "Line 19: no method `Halt' in the file: adding or renaming members isn't supported yet"
+                      "METHOD PUBLIC Halt")
+                     ("METHOD PUBLIC Stop" "METHOD PUBLIC Start"
+                      "Line 19: a second method `Start'"
+                      "METHOD PUBLIC Start\n")
+                     (,stop ""
+                      "Line 19: method `Stop' is missing: deleting members isn't supported yet"
+                      "METHOD PRIVATE Ramp")
+                     (,ramp ""
+                      "Line 26: method `Ramp' is missing: deleting members isn't supported yet"
+                      "END_FUNCTION_BLOCK")
+                     (,(concat stop ramp) ,(concat ramp stop)
+                      "Line 19: method `Ramp' is out of the file's order: reordering members isn't supported yet"
+                      "METHOD PRIVATE Ramp")
+                     ("{folder 'Api\\Commands'}\nMETHOD PUBLIC Stop"
+                      "{folder 'Internal'}\nMETHOD PUBLIC Stop"
+                      "Line 18: method `Stop' changes folder: moving members isn't supported yet"
+                      "{folder 'Internal'}\nMETHOD PUBLIC Stop")
+                     ("{folder 'Api\\Commands'}\nMETHOD PUBLIC Stop" "METHOD PUBLIC Stop"
+                      "Line 18: method `Stop' changes folder: moving members isn't supported yet"
+                      "METHOD PUBLIC Stop")
+                     (,ramp ,(concat "PROPERTY Level : INT\nEND_PROPERTY\n\n" ramp)
+                      "Line 23: `PROPERTY Level : INT': properties aren't supported yet"
+                      "PROPERTY")))
+      (should (string-search from original))
+      (let* ((view (string-replace from to original))
+             (err (should-error (twincat-st-write view bytes) :type 'twincat-st-refused)))
+        (should (equal (cons to (nth 1 err)) (cons to message)))
+        (should (equal (cons to (nth 2 err))
+                       (cons to (1+ (string-search at view)))))))))
+
 (ert-deftest twincat-st-test-unsupported-kind-is-signalled ()
   "Kinds not supported yet are signalled as such, not misread."
   (let ((bytes (twincat-st-test-pou
                 "FUNCTION_BLOCK P" ""
-                "    <Method Name=\"Wait\" Id=\"{00000000-0000-4000-8000-000000000001}\">
-      <Declaration><![CDATA[METHOD Wait]]></Declaration>
+                "    <Property Name=\"Busy\" Id=\"{00000000-0000-4000-8000-000000000001}\">
+      <Declaration><![CDATA[PROPERTY Busy : BOOL]]></Declaration>
+      <Get Name=\"Get\" Id=\"{00000000-0000-4000-8000-000000000002}\">
+        <Declaration><![CDATA[VAR
+END_VAR
+]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[Busy := FALSE;]]></ST>
+        </Implementation>
+      </Get>
+    </Property>
+"))
+        (action (twincat-st-test-pou
+                 "FUNCTION_BLOCK P" ""
+                 "    <Action Name=\"Tick\" Id=\"{00000000-0000-4000-8000-000000000001}\">
       <Implementation>
-        <ST><![CDATA[]]></ST>
+        <ST><![CDATA[x := x + 1;]]></ST>
       </Implementation>
-    </Method>
+    </Action>
 ")))
+    ;; Properties are counted apart from other POUs not supported yet.
     (should (equal (cdr (should-error (twincat-st-view bytes)
+                                      :type 'twincat-st-unsupported))
+                   '(property)))
+    (should (equal (cdr (should-error (twincat-st-write "" bytes)
+                                      :type 'twincat-st-unsupported))
+                   '(property)))
+    (should (equal (cdr (should-error (twincat-st-view action)
                                       :type 'twincat-st-unsupported))
                    '(pou)))))
 

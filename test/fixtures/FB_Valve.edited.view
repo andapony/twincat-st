@@ -1,0 +1,24 @@
+FUNCTION_BLOCK FB_Valve
+VAR
+	open	: BOOL;
+END_VAR
+
+METHOD Toggle
+open := NOT open;
+END_METHOD
+
+METHOD Close
+open := FALSE;
+END_METHOD
+
+METHOD Open : BOOL
+IF NOT open THEN
+	open := TRUE;
+END_IF
+Open := open;
+END_METHOD
+
+IF open THEN
+	Close();
+END_IF
+END_FUNCTION_BLOCK

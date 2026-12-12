@@ -1,0 +1,37 @@
+FUNCTION_BLOCK FB_Pump
+VAR
+	running	: BOOL;
+	speed	: REAL;
+END_VAR
+
+{folder 'Api\Commands'}
+{attribute 'hide'}
+METHOD PUBLIC Start : BOOL
+VAR_INPUT
+	setpoint	: REAL;
+END_VAR
+speed := setpoint;
+running := TRUE;
+Start := TRUE;
+END_METHOD
+
+{folder 'Api\Commands'}
+METHOD PUBLIC Stop
+running := FALSE;
+END_METHOD
+
+{folder 'Internal'}
+METHOD PRIVATE Ramp : REAL
+VAR_INPUT
+	target	: REAL;
+END_VAR
+VAR
+	step	: REAL := 0.5;
+END_VAR
+Ramp := MIN(speed + step, target);
+END_METHOD
+
+IF running THEN
+	speed := Ramp(target := speed);
+END_IF
+END_FUNCTION_BLOCK

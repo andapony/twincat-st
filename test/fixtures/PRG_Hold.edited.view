@@ -1,0 +1,19 @@
+PROGRAM PRG_Hold
+VAR
+	held	: BOOL;
+END_VAR
+
+METHOD Wait
+// does nothing yet
+(*@ body *)
+END_METHOD
+
+METHOD Check : BOOL
+VAR_INPUT
+	strict	: BOOL;
+END_VAR
+(* TRUE while held *)
+(*@ body *)
+Check := held AND strict;
+END_METHOD
+END_PROGRAM

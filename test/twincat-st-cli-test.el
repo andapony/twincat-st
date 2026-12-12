@@ -88,6 +88,24 @@ Return (STATUS STDOUT STDERR), STDOUT as bytes, STDERR as text."
     (should (equal (twincat-st-test-bytes file)
                    (twincat-st-test-bytes (twincat-st-test-fixture "ST_Sample.TcDUT"))))))
 
+(ert-deftest twincat-st-cli-test-unbalanced-method-is-refused ()
+  "A method without its `END_METHOD' exits non-zero and writes nothing."
+  (twincat-st-test-with-temp-copy file "FB_Valve.TcPOU"
+    (let ((view (make-temp-file
+                 "twincat-st-view-" nil ".st"
+                 (string-replace "open := FALSE;\nEND_METHOD\n" "open := FALSE;\n"
+                                 (twincat-st-test-text
+                                  (twincat-st-test-sibling "FB_Valve.TcPOU" ".view"))))))
+      (unwind-protect
+          (pcase-let ((`(,status ,stdout ,stderr)
+                       (twincat-st-cli-test-run view "write" file)))
+            (should-not (equal status 0))
+            (should (equal stdout ""))
+            (should (string-match-p "Line 10: `METHOD Close' has no `END_METHOD'" stderr)))
+        (delete-file view)))
+    (should (equal (twincat-st-test-bytes file)
+                   (twincat-st-test-bytes (twincat-st-test-fixture "FB_Valve.TcPOU"))))))
+
 (ert-deftest twincat-st-cli-test-bad-arguments-are-refused ()
   "Bad arguments exit non-zero with a message and touch no file."
   (twincat-st-test-with-temp-copy file "GVL_Demo.TcGVL"

@@ -1,0 +1,32 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="PRG_Hold" Id="{6a0d2f84-b1c7-4e39-8f5a-2d9e4b7c1a03}" SpecialFunc="None">
+    <Declaration><![CDATA[PROGRAM PRG_Hold
+VAR
+	held	: BOOL;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[]]></ST>
+    </Implementation>
+    <Method Name="Wait" Id="{b3e95c17-0d2a-4f6b-a184-7c5f0e3d9b62}">
+      <Declaration><![CDATA[METHOD Wait
+// does nothing yet
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="Check" Id="{f0571b3e-8c4d-4a96-b2e7-1d6a9f0c5e84}">
+      <Declaration><![CDATA[METHOD Check : BOOL
+VAR_INPUT
+	strict	: BOOL;
+END_VAR
+(* TRUE while held *)
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[Check := held OR NOT strict;]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

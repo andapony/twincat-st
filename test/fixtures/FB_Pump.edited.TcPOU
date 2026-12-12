@@ -1,0 +1,55 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_Pump" Id="{3e8a1f02-6b4d-4c19-9a7e-0d2f5b8c4e61}" SpecialFunc="None">
+    <Declaration><![CDATA[FUNCTION_BLOCK FB_Pump
+VAR
+	running	: BOOL;
+	speed	: REAL;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[IF running THEN
+	speed := Ramp(target := speed);
+END_IF]]></ST>
+    </Implementation>
+    <Folder Name="Api" Id="{7c2d9e41-0a5b-4f83-b6c1-2e9d4a7f0b35}">
+      <Folder Name="Commands" Id="{a14f6c80-3d2e-4b97-8e05-6f1c3b9d2a74}" />
+      <Folder Name="Unused" Id="{c95b0e27-8f41-4d6a-a3c8-1b7e4d0f9c52}" />
+    </Folder>
+    <Folder Name="Internal" Id="{e2706d1b-5c9a-4e38-9f14-8a3b6c2d7e09}" />
+    <Method Name="Start" Id="{0f4b8c3d-2e7a-4d51-8b96-3c0e9a1f6d28}" FolderPath="Api\Commands\">
+      <Declaration><![CDATA[{attribute 'hide'}
+METHOD PUBLIC Start : BOOL
+VAR_INPUT
+	setpoint	: REAL;
+	quickly	: BOOL;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[speed := setpoint;
+running := TRUE;
+Start := TRUE;]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="Stop" Id="{5d91a2e6-7b3c-4f08-a4d5-9e6b2c1f8a47}" FolderPath="Api\Commands\">
+      <Declaration><![CDATA[METHOD PUBLIC Stop
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[running := FALSE;]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="Ramp" Id="{86c3f0a9-1d4e-4b72-9c5a-7f2e0b8d3c16}" FolderPath="Internal\">
+      <Declaration><![CDATA[METHOD PRIVATE Ramp : REAL
+VAR_INPUT
+	target	: REAL;
+END_VAR
+VAR
+	step	: REAL := 0.5;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[Ramp := MIN(speed + step, target);]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

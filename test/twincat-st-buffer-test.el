@@ -99,6 +99,19 @@ In BODY, `file' is the copy's name.  Backups are made beside it."
     (should (equal (twincat-st-test-bytes file)
                    (twincat-st-test-bytes (twincat-st-test-fixture "GVL_Demo.TcGVL"))))))
 
+(ert-deftest twincat-st-buffer-test-unbalanced-method-save-writes-nothing ()
+  "A method without its `END_METHOD' is refused on save, point on its header."
+  (twincat-st-buffer-test-visiting "PRG_Hold.TcPOU"
+    (goto-char (point-min))
+    (search-forward "(*@ body *)\nEND_METHOD\n")
+    (delete-region (- (point) (length "END_METHOD\n")) (point))
+    (goto-char (point-max))
+    (should-error (save-buffer) :type 'user-error)
+    (should (looking-at-p "METHOD Wait$"))
+    (should (buffer-modified-p))
+    (should (equal (twincat-st-test-bytes file)
+                   (twincat-st-test-bytes (twincat-st-test-fixture "PRG_Hold.TcPOU"))))))
+
 (ert-deftest twincat-st-buffer-test-unsupported-object-is-shown-read-only ()
   "An object file of a kind not supported yet shows as its XML, read-only."
   (let* ((dir (make-temp-file "twincat-st-test-" t))
@@ -110,12 +123,17 @@ In BODY, `file' is the copy's name.  Backups are made beside it."
     <Implementation>
       <ST><![CDATA[]]></ST>
     </Implementation>
-    <Method Name=\"Wait\" Id=\"{00000000-0000-4000-8000-000000000001}\">
-      <Declaration><![CDATA[METHOD Wait]]></Declaration>
-      <Implementation>
-        <ST><![CDATA[]]></ST>
-      </Implementation>
-    </Method>
+    <Property Name=\"Busy\" Id=\"{00000000-0000-4000-8000-000000000001}\">
+      <Declaration><![CDATA[PROPERTY Busy : BOOL]]></Declaration>
+      <Get Name=\"Get\" Id=\"{00000000-0000-4000-8000-000000000002}\">
+        <Declaration><![CDATA[VAR
+END_VAR
+]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[Busy := FALSE;]]></ST>
+        </Implementation>
+      </Get>
+    </Property>
   </POU>
 </TcPlcObject>"))
     (unwind-protect
