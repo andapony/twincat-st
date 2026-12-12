@@ -299,6 +299,31 @@ file's bytes as if it had been typed."
               (should (equal (buffer-local-value 'buffer-file-name view) file)))
           (kill-buffer xml))))))
 
+(ert-deftest twincat-st-buffer-test-xml-shows-the-files-bytes ()
+  "The raw XML is the file's bytes as UTF-8, whatever would be detected.
+Its BOM and line ending are the buffer's coding system; a file whose
+line ends are mixed shows each CR."
+  (let ((bytes (encode-coding-string
+                "\ufeff<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n<!-- 90\u00b0 -->\n<a/>\r\n"
+                'utf-8-unix)))
+    (dolist (case `((,bytes utf-8-with-signature-unix
+                            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n<!-- 90\u00b0 -->\n<a/>\r\n")
+                    (,(string-replace "\n<a/>" "\r\n<a/>" (substring bytes 3)) utf-8-dos
+                     "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!-- 90\u00b0 -->\n<a/>\n")))
+      (pcase-let ((`(,bytes ,coding ,text) case)
+                  (file (make-temp-file "twincat-st-xml-" nil ".TcDUT")))
+        (unwind-protect
+            (let ((coding-system-for-write 'no-conversion))
+              (write-region bytes nil file nil 'quiet)
+              (let ((xml (let ((coding-system-for-read 'latin-1))
+                           (twincat-st-open-xml file))))
+                (unwind-protect
+                    (with-current-buffer xml
+                      (should (equal (cons coding (buffer-string)) (cons coding text)))
+                      (should (eq buffer-file-coding-system coding)))
+                  (kill-buffer xml))))
+          (delete-file file))))))
+
 (defconst twincat-st-buffer-test-unsupported-xml
   "<?xml version=\"1.0\" encoding=\"utf-8\"?>
 <TcPlcObject Version=\"1.1.0.1\">

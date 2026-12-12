@@ -1360,22 +1360,38 @@ file of a kind not supported yet is shown as it is, read-only."
 ;;;###autoload
 (add-to-list 'auto-mode-alist '("\\.Tc\\(?:DUT\\|GVL\\|IO\\|POU\\)\\'" . twincat-st-mode))
 
+(defun twincat-st--xml-coding (bytes)
+  "Return the coding system that shows the object file BYTES faithfully.
+UTF-8, nothing detected: with a signature if BYTES start with a BOM,
+and DOS line ends if every line ends in CRLF.  Mixed line ends are
+shown as they are, each CR visible."
+  (let ((crlf (string-search "\r\n" bytes))
+        (lone-lf (string-match-p "\\(?:\\`\\|[^\r]\\)\n" bytes)))
+    (intern (concat (if (string-prefix-p "\357\273\277" bytes) "utf-8-with-signature" "utf-8")
+                    (if (and crlf (not lone-lf)) "-dos" "-unix")))))
+
 ;;;###autoload
 (defun twincat-st-open-xml (file)
   "Show the object file FILE's XML, read-only, in `nxml-mode'.
 Interactively, FILE is the visited file, or read if the buffer visits
 none.  The XML shows in a buffer of its own that visits no file, so
-the view stays the file's buffer.  Return that buffer."
+the view stays the file's buffer.  FILE's bytes are decoded as UTF-8,
+no coding system detected; its BOM and line ending show as the
+buffer's coding system, mixed line ends as visible CRs.  Return that
+buffer."
   (interactive
    (list (or buffer-file-name
              (read-file-name "Object file: " nil nil t))))
   (let* ((file (expand-file-name file))
+         (bytes (twincat-st--read-bytes file))
+         (coding (twincat-st--xml-coding bytes))
          (buffer (get-buffer-create
                   (format "%s (XML)" (file-name-nondirectory file)))))
     (with-current-buffer buffer
       (let ((inhibit-read-only t))
         (erase-buffer)
-        (insert-file-contents file))
+        (insert (decode-coding-string bytes coding)))
+      (setq buffer-file-coding-system coding)
       (setq default-directory (file-name-directory file))
       (nxml-mode)
       (set-buffer-modified-p nil)
