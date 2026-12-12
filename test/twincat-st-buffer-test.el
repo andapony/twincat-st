@@ -90,6 +90,24 @@ In BODY, `file' is the copy's name.  Backups are made beside it."
     (should (equal (twincat-st-test-bytes (make-backup-file-name file))
                    (twincat-st-test-bytes (twincat-st-test-fixture "ST_Sample.TcDUT"))))))
 
+(ert-deftest twincat-st-buffer-test-saving-a-structural-edit-writes-the-expected-file ()
+  "Adding, deleting, moving members in the buffer and saving writes the
+expected file; the buffer then shows the edited view, unmodified."
+  (dolist (edit twincat-st-test-structural-edits)
+    (pcase-let ((`(,view-file ,expected) (twincat-st-test-structural-files edit)))
+      (twincat-st-buffer-test-visiting (car edit)
+        (erase-buffer)
+        (insert (twincat-st-test-text view-file))
+        (save-buffer)
+        (should-not (buffer-modified-p))
+        (should (equal (cons edit (buffer-string))
+                       (cons edit (twincat-st-test-text view-file))))
+        (should (equal (cons edit (twincat-st-test-mask-guids
+                                   (twincat-st-test-bytes file)
+                                   (twincat-st-test-bytes
+                                    (twincat-st-test-fixture (car edit)))))
+                       (cons edit (twincat-st-test-bytes expected))))))))
+
 (ert-deftest twincat-st-buffer-test-refused-save-writes-nothing ()
   "A view that can't be mapped back is refused; the file is untouched."
   (twincat-st-buffer-test-visiting "GVL_Demo.TcGVL"

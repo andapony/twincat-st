@@ -8,9 +8,10 @@ rewrites only what you changed in the XML, copying every other byte,
 so TwinCAT XAE sees a file it could have written itself.
 
 **Status: in progress.**  Every object kind round-trips -- DUTs,
-GVLs, POUs and interfaces, with their methods and properties --
-editing existing members only; adding, deleting, renaming and moving
-members are not supported yet.  See [Spec: twincat-st](https://github.com/andapony/twincat-st/issues/1).
+GVLs, POUs and interfaces, with their methods and properties.
+Typing a member into the view adds it, with a fresh GUID, as XAE would;
+deleting it removes it; a `{folder 'A\B'}` line above it moves it, creating
+the folders it names.  See [Spec: twincat-st](https://github.com/andapony/twincat-st/issues/1).
 
 ## Command line
 

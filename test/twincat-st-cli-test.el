@@ -62,6 +62,18 @@ Return (STATUS STDOUT STDERR), STDOUT as bytes, STDERR as text."
                      (cons fixture (twincat-st-test-bytes
                                     (twincat-st-test-edited fixture))))))))
 
+(ert-deftest twincat-st-cli-test-write-applies-structural-edits ()
+  "`write FILE' adds, deletes and moves members as the view on stdin says."
+  (dolist (edit twincat-st-test-structural-edits)
+    (pcase-let ((`(,view-file ,expected) (twincat-st-test-structural-files edit)))
+      (twincat-st-test-with-temp-copy file (car edit)
+        (should (equal (car (twincat-st-cli-test-run view-file "write" file)) 0))
+        (should (equal (cons edit (twincat-st-test-mask-guids
+                                   (twincat-st-test-bytes file)
+                                   (twincat-st-test-bytes
+                                    (twincat-st-test-fixture (car edit)))))
+                       (cons edit (twincat-st-test-bytes expected))))))))
+
 (ert-deftest twincat-st-cli-test-write-unchanged-view-leaves-file-identical ()
   "Writing back the view `show' printed leaves the file identical."
   (twincat-st-test-with-temp-copy file "E_Colour.TcDUT"

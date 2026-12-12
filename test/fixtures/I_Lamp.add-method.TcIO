@@ -1,0 +1,44 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <Itf Name="I_Lamp" Id="{e512c49a-b6d7-48f9-84a5-708192a3b4c5}">
+    <Declaration><![CDATA[INTERFACE I_Lamp EXTENDS __SYSTEM.IQueryInterface
+]]></Declaration>
+    <Folder Name="Commands" Id="{G}" />
+    <Folder Name="Queries" Id="{f623d5ab-c7e8-490a-95b6-8192a3b4c5d6}" />
+    <Method Name="Toggle" Id="{0734e6bc-d8f9-4a1b-a6c7-92a3b4c5d6e7}">
+      <Declaration><![CDATA[METHOD Toggle : BOOL
+VAR_INPUT
+	quietly	: BOOL;
+END_VAR
+]]></Declaration>
+    </Method>
+    <Property Name="Level" Id="{1845f7cd-e90a-4b2c-b7d8-a3b4c5d6e7f8}" FolderPath="Queries\">
+      <Declaration><![CDATA[PROPERTY Level : INT]]></Declaration>
+      <Get Name="Get" Id="{2956a8de-fa1b-4c3d-88e9-b4c5d6e7f809}">
+        <Declaration><![CDATA[VAR
+END_VAR
+]]></Declaration>
+      </Get>
+    </Property>
+    <Property Name="Switch" Id="{3a67b9ef-0b2c-4d4e-99fa-c5d6e7f8091a}">
+      <Declaration><![CDATA[PROPERTY Switch : BOOL]]></Declaration>
+      <Get Name="Get" Id="{4b78ca00-1c3d-4e5f-aa0b-d6e7f8091a2b}">
+        <Declaration><![CDATA[VAR
+END_VAR
+]]></Declaration>
+      </Get>
+      <Set Name="Set" Id="{5c89db11-2d4e-4f60-8b1c-e7f8091a2b3c}">
+        <Declaration><![CDATA[VAR
+END_VAR
+]]></Declaration>
+      </Set>
+    </Property>
+    <Method Name="Blink" Id="{G}" FolderPath="Commands\">
+      <Declaration><![CDATA[METHOD Blink : BOOL
+VAR_INPUT
+	times	: INT;
+END_VAR
+]]></Declaration>
+    </Method>
+  </Itf>
+</TcPlcObject>

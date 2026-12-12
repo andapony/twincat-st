@@ -61,8 +61,11 @@
                         ; an empty folder; edit: a method's declaration
     "FB_Valve.TcPOU"    ; CRLF, methods out of name order, LineIds;
                         ; edit: a method's body
-    "PRG_Hold.TcPOU")   ; program, methods needing the marker, empty
+    "PRG_Hold.TcPOU"    ; program, methods needing the marker, empty
                         ; body; edit: a method's body after the marker
+    "FB_Shape.TcPOU")   ; nested, self-closing and open folders, methods
+                        ; and a property, LineIds; edit: a method's body;
+                        ; the base of the structural edits
   "Fixtures of POUs with methods.")
 
 (defconst twincat-st-test-property-fixtures
@@ -78,6 +81,56 @@
   (append twincat-st-test-declaration-fixtures twincat-st-test-body-fixtures
           twincat-st-test-method-fixtures twincat-st-test-property-fixtures)
   "Every fixture with a view, an edited view and its expected file.")
+
+(defconst twincat-st-test-structural-edits
+  '(("FB_Shape.TcPOU" . "add-top")        ; a method above the first
+    ("FB_Shape.TcPOU" . "add-middle")     ; a method between two members
+    ("FB_Shape.TcPOU" . "add-end")        ; a method with an empty body, last
+    ("FB_Shape.TcPOU" . "add-property")   ; a property with `GET'
+    ("FB_Shape.TcPOU" . "add-set")        ; a `SET' after a property's `GET'
+    ("FB_Shape.TcPOU" . "delete-method")  ; its `LineIds' block stays
+    ("FB_Shape.TcPOU" . "delete-property")
+    ("FB_Shape.TcPOU" . "rename-method")  ; a deletion and an addition
+    ("FB_Shape.TcPOU" . "move-new-folder") ; new nested folders, among
+                                          ; siblings, under a self-closing one
+    ("FB_Shape.TcPOU" . "new-root-folder") ; a property into a new top folder
+    ("FB_Shape.TcPOU" . "empty-folder")   ; a member out of its folder
+    ("FB_Shape.TcPOU" . "reorder")        ; the last member moved first
+    ("FB_Tally.TcPOU" . "add-method")     ; a memberless POU's first member
+    ("I_Lamp.TcIO" . "add-method")        ; interface, CRLF, in a new folder
+    ("I_Lamp.TcIO" . "add-set"))          ; interface accessor
+  "Structural edits, as (FIXTURE . EDIT).
+The view NAME.EDIT.view of FIXTURE NAME.EXT must write NAME.EDIT.EXT,
+in which each fresh GUID is written `{G}'.")
+
+(defun twincat-st-test-structural-files (edit)
+  "Return the view and expected file of the structural EDIT, (FIXTURE . NAME)."
+  (let ((fixture (car edit)))
+    (list (twincat-st-test-sibling fixture (concat "." (cdr edit) ".view"))
+          (twincat-st-test-sibling fixture (concat "." (cdr edit) "."
+                                                   (file-name-extension fixture))))))
+
+(defconst twincat-st-test-guid-regexp
+  "{[[:xdigit:]]\\{8\\}-[[:xdigit:]]\\{4\\}-[[:xdigit:]]\\{4\\}-[[:xdigit:]]\\{4\\}-[[:xdigit:]]\\{12\\}}"
+  "Any braced GUID.")
+
+(defun twincat-st-test-mask-guids (written original)
+  "Return WRITTEN with each GUID not in ORIGINAL replaced by `{G}'.
+Each such fresh GUID must be a lowercase braced v4 GUID, and no two the
+same, or the test fails."
+  (let (fresh)
+    (prog1 (replace-regexp-in-string
+            twincat-st-test-guid-regexp
+            (lambda (guid)
+              (if (string-search guid original)
+                  guid
+                (should (string-match-p
+                         "\\`{[0-9a-f]\\{8\\}-[0-9a-f]\\{4\\}-4[0-9a-f]\\{3\\}-[89ab][0-9a-f]\\{3\\}-[0-9a-f]\\{12\\}}\\'"
+                         guid))
+                (should-not (member guid fresh))
+                (push guid fresh)
+                "{G}"))
+            written t t))))
 
 (defun twincat-st-test-sibling (fixture suffix)
   "Return the fixture named like FIXTURE with its extension replaced.

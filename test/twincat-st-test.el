@@ -159,13 +159,29 @@ A view without it, with text after it, or with another one is refused."
         (should (equal (cons view (nth 2 err))
                        (cons view (1+ (string-search at view)))))))))
 
-(ert-deftest twincat-st-test-member-in-memberless-pou-view-is-refused ()
-  "Adding members isn't supported yet: one typed into a POU's view is refused."
-  (let* ((bytes (twincat-st-test-bytes (twincat-st-test-fixture "FB_Tally.TcPOU")))
-         (view (string-replace "END_VAR\n" "END_VAR\n\nMETHOD Clear\nEND_METHOD\n\n"
-                               (twincat-st-view bytes)))
-         (err (should-error (twincat-st-write view bytes) :type 'twincat-st-refused)))
-    (should (equal (nth 2 err) (1+ (string-search "METHOD Clear" view))))))
+(ert-deftest twincat-st-test-structural-edits-write-expected-files ()
+  "Adding, deleting, renaming, moving and reordering members and accessors.
+Each edit writes the exact expected file -- new members and folders as
+XAE writes them, with fresh v4 GUIDs, every other byte copied -- which
+reads back as the edited view."
+  (dolist (edit twincat-st-test-structural-edits)
+    (pcase-let* ((`(,view-file ,expected) (twincat-st-test-structural-files edit))
+                 (bytes (twincat-st-test-bytes (twincat-st-test-fixture (car edit))))
+                 (view (twincat-st-test-text view-file))
+                 (written (twincat-st-write view bytes)))
+      (should (equal (cons edit (twincat-st-test-mask-guids written bytes))
+                     (cons edit (twincat-st-test-bytes expected))))
+      (should (equal (cons edit (twincat-st-view written)) (cons edit view))))))
+
+(ert-deftest twincat-st-test-fresh-guids-differ-from-the-files ()
+  "A new member's GUID is fresh: none of the file's, none twice."
+  (let* ((bytes (twincat-st-test-bytes (twincat-st-test-fixture "FB_Shape.TcPOU")))
+         (view (string-replace "END_FUNCTION_BLOCK"
+                               (concat (mapconcat (lambda (n) (format "METHOD M%d\nEND_METHOD\n\n" n))
+                                                  (number-sequence 1 50))
+                                       "END_FUNCTION_BLOCK")
+                               (twincat-st-view bytes))))
+    (twincat-st-test-mask-guids (twincat-st-write view bytes) bytes)))
 
 (ert-deftest twincat-st-test-edited-method-keeps-its-folder ()
   "A method's `{folder}' line matching its `FolderPath' writes nothing of it.
@@ -195,11 +211,10 @@ Without them the view still maps back; a further blank line is text."
 
 (ert-deftest twincat-st-test-unmappable-method-view-is-refused ()
   "A view whose members can't be mapped back is refused at the problem.
-Unbalanced `METHOD'/`END_METHOD', stray generated lines, and -- not
-supported yet -- added, deleted, renamed, reordered or moved members."
+Unbalanced `METHOD'/`END_METHOD', stray generated lines, two members
+of one name, a `{folder}' line naming no folder XAE could hold."
   (let* ((bytes (twincat-st-test-bytes (twincat-st-test-fixture "FB_Pump.TcPOU")))
          (original (twincat-st-view bytes))
-         (stop "{folder 'Api\\Commands'}\nMETHOD PUBLIC Stop\nrunning := FALSE;\nEND_METHOD\n\n")
          (ramp "{folder 'Internal'}\nMETHOD PRIVATE Ramp : REAL\nVAR_INPUT\n\ttarget\t: REAL;\nEND_VAR\nVAR\n\tstep\t: REAL := 0.5;\nEND_VAR\nRamp := MIN(speed + step, target);\nEND_METHOD\n\n"))
     (pcase-dolist (`(,from ,to ,message ,at)
                    `(("Start := TRUE;\nEND_METHOD\n" "Start := TRUE;\n"
@@ -230,35 +245,25 @@ supported yet -- added, deleted, renamed, reordered or moved members."
                      ("METHOD PUBLIC Stop" "METHOD"
                       "Line 19: `METHOD' names no method"
                       "METHOD\nrunning")
-                     ("END_METHOD\n\nIF running"
-                      "END_METHOD\n\nMETHOD Peek : INT\nPeek := 1;\nEND_METHOD\n\nIF running"
-                      "Line 34: no method `Peek' in the file: adding or renaming members isn't supported yet"
-                      "METHOD Peek")
-                     ("METHOD PUBLIC Stop" "METHOD PUBLIC Halt"
-                      "Line 19: no method `Halt' in the file: adding or renaming members isn't supported yet"
-                      "METHOD PUBLIC Halt")
                      ("METHOD PUBLIC Stop" "METHOD PUBLIC Start"
                       "Line 19: a second method `Start'"
                       "METHOD PUBLIC Start\n")
-                     (,stop ""
-                      "Line 19: method `Stop' is missing: deleting members isn't supported yet"
-                      "METHOD PRIVATE Ramp")
-                     (,ramp ""
-                      "Line 26: method `Ramp' is missing: deleting members isn't supported yet"
-                      "END_FUNCTION_BLOCK")
-                     (,(concat stop ramp) ,(concat ramp stop)
-                      "Line 19: method `Ramp' is out of the file's order: reordering members isn't supported yet"
-                      "METHOD PRIVATE Ramp")
-                     ("{folder 'Api\\Commands'}\nMETHOD PUBLIC Stop"
-                      "{folder 'Internal'}\nMETHOD PUBLIC Stop"
-                      "Line 18: method `Stop' changes folder: moving members isn't supported yet"
-                      "{folder 'Internal'}\nMETHOD PUBLIC Stop")
-                     ("{folder 'Api\\Commands'}\nMETHOD PUBLIC Stop" "METHOD PUBLIC Stop"
-                      "Line 18: method `Stop' changes folder: moving members isn't supported yet"
-                      "METHOD PUBLIC Stop")
-                     (,ramp ,(concat "PROPERTY Level : INT\nEND_PROPERTY\n\n" ramp)
-                      "Line 23: no property `Level' in the file: adding or renaming members isn't supported yet"
-                      "PROPERTY")))
+                     ("END_METHOD\n\nIF running"
+                      "END_METHOD\n\nMETHOD Peek\nEND_METHOD\n\nMETHOD PEEK\nEND_METHOD\n\nIF running"
+                      "Line 37: a second method `PEEK'"
+                      "METHOD PEEK")
+                     (,ramp ,(concat "PROPERTY Stop : INT\nEND_PROPERTY\n\n" ramp)
+                      "Line 23: a second property `Stop'"
+                      "PROPERTY Stop")
+                     ("{folder 'Internal'}" "{folder ''}"
+                      "Line 23: `{folder ''}' names no folder"
+                      "{folder ''}")
+                     ("{folder 'Internal'}" "{folder 'Internal\\'}"
+                      "Line 23: `{folder 'Internal\\'}' names a folder with no name"
+                      "{folder 'Internal")
+                     ("{folder 'Internal'}" "{folder 'In<ternal'}"
+                      "Line 23: `{folder 'In<ternal'}' names a folder with a `<', `>', `&' or `\"'"
+                      "{folder 'In<")))
       (should (string-search from original))
       (let* ((view (string-replace from to original))
              (err (should-error (twincat-st-write view bytes) :type 'twincat-st-refused)))
@@ -327,10 +332,8 @@ is refused with MESSAGE at the first occurrence of AT."
 (ert-deftest twincat-st-test-unmappable-property-view-is-refused ()
   "A view whose properties can't be mapped back is refused at the problem.
 Unbalanced `PROPERTY'/`END_PROPERTY' or `GET'/`END_GET', stray lines,
-a member changing kind, and -- not supported yet -- accessors added,
-deleted or reordered."
-  (let ((dim-get "GET\nVAR\nEND_VAR\nDim := 100 - brightness;\nEND_GET\n")
-        (dim-set "SET\nVAR\nEND_VAR\nbrightness := 100 - Dim;\nEND_SET\n"))
+a second accessor of one kind, a member changing kind."
+  (progn
     (twincat-st-test-refusals
      "FB_Lamp.TcPOU"
      `(("Level := brightness;\nEND_GET\n" "Level := brightness;\n"
@@ -349,16 +352,6 @@ deleted or reordered."
         "Line 8: `(*@ body *)' is a line the view generates" "(*@ body *)\nGET")
        ("Level := brightness;\nEND_GET\n" "Level := brightness;\nEND_GET\nGET\nx();\nEND_GET\n"
         "Line 13: a second `GET' in property `Level'" "GET\nx();")
-       ("END_GET\nEND_PROPERTY\n\nPROPERTY Switch"
-        "END_GET\nSET\nEND_SET\nEND_PROPERTY\n\nPROPERTY Switch"
-        "Line 13: property `Level' has no `SET' in the file: adding accessors isn't supported yet"
-        "SET\nEND_SET")
-       (,dim-get ""
-        "Line 27: property `Dim' lacks its `GET': deleting accessors isn't supported yet"
-        "PROPERTY Dim")
-       (,(concat dim-get dim-set) ,(concat dim-set dim-get)
-        "Line 28: `SET' is out of the file's order in property `Dim'"
-        "SET\nVAR\nEND_VAR\nbrightness")
        ("PROPERTY Switch : BOOL\nSET\nVAR\nEND_VAR\n// TRUE turns the lamp on\n(*@ body *)\nlit := Switch;\nEND_SET\nEND_PROPERTY\n"
         "METHOD Switch\nEND_METHOD\n"
         "Line 15: `Switch' is a property in the file, not a method" "METHOD Switch")))))

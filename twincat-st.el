@@ -54,22 +54,35 @@
 (cl-defstruct (twincat-st--section (:constructor twincat-st--section-create))
   key beg end text)
 
+;; An element the writer may remove, move or add children to: the
+;; object element, a member, an accessor or a folder.  NAME is its
+;; `Name'.  BEG and END delimit its lines in the original bytes: from
+;; the start of its start tag's line through the line end after its
+;; end tag.  TAG-END is the position after its start tag; CLOSE the
+;; start of its end tag's line, nil when it is self-closing.
+(cl-defstruct (twincat-st--element (:constructor twincat-st--element-create))
+  name beg tag-end close end)
+
 ;; KIND is the object element: `dut', `gvl', `pou' or `itf'.  EOL is
 ;; the file's line ending, "\n" or "\r\n".  NAME is the object's
 ;; `Name'.  LINE-IDS lists the `LineIds' blocks as (NAME BEG . END),
 ;; BEG and END delimiting the block's lines in the original bytes,
-;; indentation and line end included.
+;; indentation and line end included.  ELEMENT is the object element;
+;; FOLDERS lists its `Folder's, nested ones too, in file order, as
+;; (PATH . ELEMENT), PATH the list of the folder's and its parents'
+;; names, outermost first.
 (cl-defstruct (twincat-st--object (:constructor twincat-st--object-create))
-  kind eol sections name line-ids members)
+  kind eol sections name line-ids members element folders)
 
 ;; A member is a named child element of the object element other than
 ;; its sections and `Folder's: KIND is `method', `property', or the
 ;; element's name downcased for kinds not known (`action', ...).
 ;; FOLDER is its `FolderPath' as the view shows it, `A\B' without the
-;; trailing backslash, or nil at the top level.  Members are listed in
-;; file order.
+;; trailing backslash, or nil at the top level.  ELEMENT is the
+;; member's element, ACCESSORS a property's `Get' and `Set' elements
+;; in file order.  Members are listed in file order.
 (cl-defstruct (twincat-st--member (:constructor twincat-st--member-create))
-  kind name folder)
+  kind name folder element accessors)
 
 (defconst twincat-st--object-children
   '("Declaration" "Implementation" "Folder" "LineIds")
@@ -107,13 +120,26 @@
                       attributes)
     (match-string 1 attributes)))
 
+(defun twincat-st--line-beg (bytes pos)
+  "Return the start of the line holding byte POS of BYTES."
+  (while (and (> pos 0) (/= (aref bytes (1- pos)) ?\n))
+    (setq pos (1- pos)))
+  pos)
+
+(defun twincat-st--line-end (bytes pos)
+  "Return POS of BYTES, or the end of the line end that follows it."
+  (if (eq (string-match "\r?\n" bytes pos) pos)
+      (match-end 0)
+    pos))
+
 (defun twincat-st--read-object (bytes)
   "Return the object file BYTES (a unibyte string) as a `twincat-st--object'."
   (when (multibyte-string-p bytes)
     (signal 'wrong-type-argument (list 'unibyte-string-p bytes)))
   (let ((case-fold-search nil)
-        (pos 0) stack kind name sections line-ids members)
-    ;; STACK holds (ELEMENT . NAME-ATTRIBUTE) for each open element.
+        (pos 0) stack kind name sections line-ids members object folders)
+    ;; STACK holds (ELEMENT NAME-ATTRIBUTE RECORD) for each open
+    ;; element, RECORD its `twincat-st--element' if it has one.
     (while (string-match "<" bytes pos)
       (setq pos (match-beginning 0))
       (cond
@@ -123,31 +149,55 @@
                            (twincat-st--unreadable "Unclosed markup at byte %d" pos))
                        (length close)))))
        ((eq (string-match "</\\([[:alnum:]_]+\\)[ \t\r\n]*>" bytes pos) pos)
-        (unless (equal (car (pop stack)) (match-string 1 bytes))
-          (twincat-st--unreadable "Mismatched end tag at byte %d" pos))
-        (setq pos (match-end 0)))
+        (let ((open (pop stack)))
+          (unless (equal (car open) (match-string 1 bytes))
+            (twincat-st--unreadable "Mismatched end tag at byte %d" pos))
+          (setq pos (match-end 0))
+          (when (nth 2 open)
+            (setf (twincat-st--element-close (nth 2 open)) (twincat-st--line-beg bytes (match-beginning 0))
+                  (twincat-st--element-end (nth 2 open)) (twincat-st--line-end bytes pos)))))
        ((eq (string-match "<\\([[:alnum:]_]+\\)\\([^>]*?\\)\\(/?\\)>" bytes pos)
             pos)
         (let ((element (match-string 1 bytes))
               (attributes (match-string 2 bytes))
               (empty (equal (match-string 3 bytes) "/"))
-              (end (match-end 0)))
-          (when (and (= (length stack) 1) (not kind))
-            (setq kind (or (cdr (assoc element twincat-st--object-kinds))
-                           (twincat-st--unreadable
-                            "Unknown object element <%s>" element))
-                  name (twincat-st--attribute "Name" attributes)))
-          (when (and kind (= (length stack) 2)
-                     (not (member element twincat-st--object-children)))
-            (let ((folder (twincat-st--attribute "FolderPath" attributes)))
-              (push (twincat-st--member-create
-                     :kind (intern (downcase element))
-                     :name (twincat-st--attribute "Name" attributes)
-                     :folder (and folder (not (equal folder ""))
-                                  (if (string-suffix-p "\\" folder)
-                                      (substring folder 0 -1)
-                                    folder)))
-                    members)))
+              (end (match-end 0))
+              record)
+          (cl-flet ((record ()
+                      (setq record (twincat-st--element-create
+                                    :name (twincat-st--attribute "Name" attributes)
+                                    :beg (twincat-st--line-beg bytes pos)
+                                    :tag-end end
+                                    :end (and empty (twincat-st--line-end bytes end))))))
+            (when (and (= (length stack) 1) (not kind))
+              (setq kind (or (cdr (assoc element twincat-st--object-kinds))
+                             (twincat-st--unreadable
+                              "Unknown object element <%s>" element))
+                    name (twincat-st--attribute "Name" attributes)
+                    object (record)))
+            (when (and kind (= (length stack) 2)
+                       (not (member element twincat-st--object-children)))
+              (let ((folder (twincat-st--attribute "FolderPath" attributes)))
+                (push (twincat-st--member-create
+                       :kind (intern (downcase element))
+                       :name (twincat-st--attribute "Name" attributes)
+                       :folder (and folder (not (equal folder ""))
+                                    (if (string-suffix-p "\\" folder)
+                                        (substring folder 0 -1)
+                                      folder))
+                       :element (record))
+                      members)))
+            (when (and members (= (length stack) 3)
+                       (equal (caar stack) "Property")
+                       (member element '("Get" "Set")))
+              (push (record) (twincat-st--member-accessors (car members))))
+            (when (and kind (equal element "Folder") (>= (length stack) 2)
+                       (cl-every (lambda (open) (equal (car open) "Folder"))
+                                 (butlast stack 2)))
+              (push (cons (append (reverse (mapcar #'cadr (butlast stack 2)))
+                                  (list (twincat-st--attribute "Name" attributes)))
+                          (record))
+                    folders)))
           (let ((part (cdr (assoc element twincat-st--section-parts))))
             (cond
              ((and part (not empty))
@@ -156,7 +206,7 @@
                   (twincat-st--unreadable "Unclosed <%s>" element))
                 (let ((content-end (string-search close bytes end)))
                   (push (twincat-st--section-create
-                         :key (append (delq nil (mapcar #'cdr (reverse (butlast stack 2))))
+                         :key (append (delq nil (mapcar #'cadr (reverse (butlast stack 2))))
                                       (list part))
                          :beg end :end content-end
                          :text (twincat-st--decode
@@ -164,19 +214,15 @@
                         sections)
                   (setq end (+ content-end (length close))))))
              ((and (equal element "LineIds") (not empty))
-              (let ((bol pos)
-                    (close (or (string-search "</LineIds>" bytes end)
+              (let ((close (or (string-search "</LineIds>" bytes end)
                                (twincat-st--unreadable "Unclosed <LineIds>"))))
-                (while (and (> bol 0) (/= (aref bytes (1- bol)) ?\n))
-                  (setq bol (1- bol)))
                 (setq end (+ close (length "</LineIds>")))
                 (push (cons (twincat-st--attribute "Name" attributes)
-                            (cons bol (if (eq (string-match "\r?\n" bytes end) end)
-                                          (match-end 0)
-                                        end)))
+                            (cons (twincat-st--line-beg bytes pos)
+                                  (twincat-st--line-end bytes end)))
                       line-ids)))
              ((not empty)
-              (push (cons element (twincat-st--attribute "Name" attributes))
+              (push (list element (twincat-st--attribute "Name" attributes) record)
                     stack))))
           (setq pos end)))
        (t (twincat-st--unreadable "Unexpected markup at byte %d" pos))))
@@ -190,7 +236,11 @@
      :sections (nreverse sections)
      :name name
      :line-ids (nreverse line-ids)
-     :members (nreverse members))))
+     :members (mapc (lambda (member)
+                      (cl-callf nreverse (twincat-st--member-accessors member)))
+                    (nreverse members))
+     :element object
+     :folders (nreverse folders))))
 
 (defun twincat-st--object-text (object key)
   "Return the text of OBJECT's section KEY, or nil if it has none."
@@ -698,103 +748,71 @@ closing line.  Signals
                        (and bodies (twincat-st--join (cdr parsed)))))
                 (car parsed) (car last)))))))
 
-(defun twincat-st--check-accessors (view object member)
-  "Refuse VIEW unless the property MEMBER has OBJECT's accessors, in order.
-Adding, deleting and reordering accessors aren't supported yet."
-  (let ((name (twincat-st--view-member-name member))
-        (file (twincat-st--accessors object (twincat-st--view-member-name member)))
-        (accessors (twincat-st--view-member-accessors member)))
-    (dolist (accessor accessors)
-      (unless (member (car accessor) file)
-        (twincat-st--refuse view (cdr accessor)
-                            "property `%s' has no `%s' in the file: adding accessors isn't supported yet"
-                            name (upcase (car accessor)))))
-    (dolist (accessor file)
-      (unless (assoc accessor accessors)
-        (twincat-st--refuse view (twincat-st--view-member-offset member)
-                            "property `%s' lacks its `%s': deleting accessors isn't supported yet"
-                            name (upcase accessor))))
-    (cl-loop for accessor in accessors
-             for expected in file
-             unless (equal (car accessor) expected)
-             do (twincat-st--refuse view (cdr accessor)
-                                    "`%s' is out of the file's order in property `%s'"
-                                    (upcase (car accessor)) name))))
+(defun twincat-st--check-folder (view member)
+  "Refuse VIEW unless MEMBER's `{folder}' line names a folder XAE can hold.
+Each of the folder's names must be non-empty and free of the
+characters XML would have to escape."
+  (let ((folder (twincat-st--view-member-folder member))
+        (offset (twincat-st--view-member-folder-offset member)))
+    (when folder
+      (let ((line (twincat-st--folder-line folder)))
+        (cond ((equal folder "")
+               (twincat-st--refuse view offset "`%s' names no folder" line))
+              ((member "" (split-string folder "\\\\"))
+               (twincat-st--refuse view offset "`%s' names a folder with no name" line))
+              ((string-match-p "[<>&\"]" folder)
+               (twincat-st--refuse view offset
+                                   "`%s' names a folder with a `<', `>', `&' or `\"'"
+                                   line)))))))
 
-(defun twincat-st--check-members (view object members closing)
-  "Refuse VIEW unless its MEMBERS are OBJECT's, in order, kind and folder.
-Adding, deleting, renaming, reordering and moving members aren't
-supported yet, nor a property's accessors changing.  CLOSING is the
-offset of VIEW's closing line, where a member missing after the last
-is refused."
-  (let* ((originals (twincat-st--object-members object))
-         (names (mapcar #'twincat-st--member-name originals))
-         (original (lambda (name)
-                     (cl-find name originals :key #'twincat-st--member-name :test #'equal)))
-         (kind-of (lambda (member)
-                    (symbol-name (if (twincat-st--member-p member)
-                                     (twincat-st--member-kind member)
-                                   (twincat-st--view-member-kind member)))))
-         seen)
+(defun twincat-st--check-members (view object members)
+  "Refuse VIEW if its MEMBERS can't be mapped onto OBJECT's.
+Members are matched by name, a name the file lacks being a new member
+and one the view lacks a deleted member.  Two members of one name,
+however cased, are refused; so is a member of the file's name but
+another kind, and a `{folder}' line naming no folder XAE could hold."
+  (let ((kind-of (lambda (member) (symbol-name (twincat-st--view-member-kind member))))
+        seen)
     (dolist (member members)
-      (let ((name (twincat-st--view-member-name member))
-            (offset (twincat-st--view-member-offset member)))
+      (let* ((name (twincat-st--view-member-name member))
+             (offset (twincat-st--view-member-offset member))
+             (original (cl-find name (twincat-st--object-members object)
+                                :key #'twincat-st--member-name :test #'equal)))
         (cond
-         ((member name seen)
+         ((member (downcase name) seen)
           (twincat-st--refuse view offset "a second %s `%s'" (funcall kind-of member) name))
-         ((not (funcall original name))
-          (twincat-st--refuse view offset
-                              "no %s `%s' in the file: adding or renaming members isn't supported yet"
-                              (funcall kind-of member) name))
-         ((not (eq (twincat-st--view-member-kind member)
-                   (twincat-st--member-kind (funcall original name))))
+         ((and original (not (eq (twincat-st--view-member-kind member)
+                                 (twincat-st--member-kind original))))
           (twincat-st--refuse view offset "`%s' is a %s in the file, not a %s"
-                              name (funcall kind-of (funcall original name))
+                              name (symbol-name (twincat-st--member-kind original))
                               (funcall kind-of member))))
-        (push name seen)))
-    (dolist (name names)
-      (unless (member name seen)
-        (let* ((later (cl-find-if (lambda (later) (member later seen))
-                                  (cdr (member name names))))
-               (next (and later (cl-find later members
-                                         :key #'twincat-st--view-member-name
-                                         :test #'equal))))
-          (twincat-st--refuse view (if next (twincat-st--view-member-offset next) closing)
-                              "%s `%s' is missing: deleting members isn't supported yet"
-                              (funcall kind-of (funcall original name)) name))))
-    (cl-loop for member in members
-             for name in names
-             unless (equal (twincat-st--view-member-name member) name)
-             do (twincat-st--refuse view (twincat-st--view-member-offset member)
-                                    "%s `%s' is out of the file's order: reordering members isn't supported yet"
-                                    (funcall kind-of member)
-                                    (twincat-st--view-member-name member)))
-    (dolist (member members)
-      (let ((name (twincat-st--view-member-name member)))
-        (unless (equal (twincat-st--view-member-folder member)
-                       (twincat-st--member-folder (funcall original name)))
-          (twincat-st--refuse view (or (twincat-st--view-member-folder-offset member)
-                                       (twincat-st--view-member-offset member))
-                              "%s `%s' changes folder: moving members isn't supported yet"
-                              (funcall kind-of member) name))
-        (when (eq (twincat-st--view-member-kind member) 'property)
-          (twincat-st--check-accessors view object member))))))
+        (twincat-st--check-folder view member)
+        (push (downcase name) seen)))))
+
+(defun twincat-st--parse (view object)
+  "Return VIEW parsed for OBJECT as (TEXTS . MEMBERS).
+TEXTS is an alist of the sections VIEW holds, (KEY . TEXT); MEMBERS
+the view's members, `twincat-st--view-member's in view order, or the
+symbol `none' for a DUT or GVL, which has none.  Signals
+`twincat-st-refused' when VIEW can't be mapped onto OBJECT."
+  (if (assq (twincat-st--object-kind object) twincat-st--closed-kinds)
+      (pcase-let ((`(,sections ,members ,_closing) (twincat-st--parse-object view object)))
+        (twincat-st--check-members view object members)
+        (cons (append sections
+                      (mapcan (lambda (member)
+                                (mapcar (lambda (section)
+                                          (cons (cons (twincat-st--view-member-name member)
+                                                      (car section))
+                                                (cdr section)))
+                                        (twincat-st--view-member-sections member)))
+                              members))
+              members))
+    (cons (twincat-st--parse-declaration-only view object) 'none)))
 
 (defun twincat-st--parse-view (view object)
   "Return VIEW's sections for OBJECT as an alist of (KEY . TEXT).
 Signals `twincat-st-refused' when VIEW can't be mapped onto OBJECT."
-  (if (assq (twincat-st--object-kind object) twincat-st--closed-kinds)
-      (pcase-let ((`(,sections ,members ,closing) (twincat-st--parse-object view object)))
-        (twincat-st--check-members view object members closing)
-        (append sections
-                (mapcan (lambda (member)
-                          (mapcar (lambda (section)
-                                    (cons (cons (twincat-st--view-member-name member)
-                                                (car section))
-                                          (cdr section)))
-                                  (twincat-st--view-member-sections member)))
-                        members)))
-    (twincat-st--parse-declaration-only view object)))
+  (car (twincat-st--parse view object)))
 
 (defun twincat-st--parse-declaration-only (view object)
   "Return the DUT or GVL VIEW's sections for OBJECT as an alist.
@@ -825,24 +843,325 @@ A declaration ends in one newline, a body in none."
       (concat (twincat-st--norm text) "\n")
     (twincat-st--norm text)))
 
+;; An edit is (BEG END . BYTES): the original bytes from BEG to END
+;; replaced by BYTES.  Edits don't overlap, but an insertion (BEG =
+;; END) may share its position with others and with an edit starting
+;; there; insertions at one position go in in list order, before the
+;; edit starting there.
+
+(defun twincat-st--splice (bytes beg end edits)
+  "Return BYTES from BEG to END with EDITS made, each within BEG and END."
+  (let ((pos beg) parts)
+    (dolist (edit (sort edits :key (lambda (edit) (list (car edit) (cadr edit)))))
+      (push (substring bytes pos (car edit)) parts)
+      (push (cddr edit) parts)
+      (setq pos (cadr edit)))
+    (push (substring bytes pos end) parts)
+    (apply #'concat (nreverse parts))))
+
+(defun twincat-st--within (edits element)
+  "Return those of EDITS that lie within ELEMENT's lines."
+  (cl-remove-if-not (lambda (edit)
+                      (and (<= (twincat-st--element-beg element) (car edit))
+                           (<= (cadr edit) (twincat-st--element-end element))))
+                    edits))
+
+(defun twincat-st--outside (edits elements)
+  "Return those of EDITS that lie within none of ELEMENTS' lines."
+  (cl-remove-if (lambda (edit)
+                  (cl-some (lambda (element) (twincat-st--within (list edit) element))
+                           elements))
+                edits))
+
+(defun twincat-st--arrange (originals order text-of insert-at)
+  "Return the edits that put the elements named in ORDER in that order.
+ORIGINALS are the elements there are, `twincat-st--element's in file
+order; ORDER names those to keep and new ones.  TEXT-OF returns the
+bytes of the element of a name.  The kept elements fill the places of
+the kept originals, in ORDER's order, so the bytes around them stay; a
+new element follows the one before it in ORDER, or precedes the first.
+An original ORDER lacks is removed.  When no original is kept, new
+elements take the first original's place, or with none go at the
+position INSERT-AT."
+  (let* ((kept (cl-remove-if-not (lambda (element)
+                                   (member (twincat-st--element-name element) order))
+                                 originals))
+         (slots (or kept (and originals (list (car originals)))))
+         (groups (make-vector (max 1 (length slots)) ""))
+         (index -1)
+         (lead ""))
+    (dolist (name order)
+      (let ((text (funcall text-of name)))
+        (cond ((cl-find name kept :key #'twincat-st--element-name :test #'equal)
+               (aset groups (cl-incf index) text))
+              ((< index 0) (setq lead (concat lead text)))
+              (t (aset groups index (concat (aref groups index) text))))))
+    (aset groups 0 (concat lead (aref groups 0)))
+    (if slots
+        (mapcar (lambda (element)
+                  (let ((slot (cl-position element slots)))
+                    (cl-list* (twincat-st--element-beg element)
+                              (twincat-st--element-end element)
+                              (if slot (aref groups slot) ""))))
+                originals)
+      (and (not (equal lead ""))
+           (list (cl-list* insert-at insert-at lead))))))
+
+(defun twincat-st--guid-maker (bytes)
+  "Return a function returning a fresh GUID on each call.
+GUIDs are random version 4, lowercase and braced, as XAE writes them,
+and none is in BYTES or returned twice."
+  (let ((taken (downcase bytes)) made)
+    (lambda ()
+      (let (guid)
+        (while (or (null guid) (member guid made) (string-search guid taken))
+          (let ((octets (cl-loop repeat 16 collect (random 256))))
+            (setf (nth 6 octets) (logior #x40 (logand (nth 6 octets) #x0f))
+                  (nth 8 octets) (logior #x80 (logand (nth 8 octets) #x3f)))
+            (setq guid (apply #'format
+                              "{%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x}"
+                              octets))))
+        (push guid made)
+        guid))))
+
+(defun twincat-st--indent (depth)
+  "Return the indentation of an element DEPTH levels below `TcPlcObject'."
+  (make-string (* 2 depth) ?\s))
+
+(defun twincat-st--start-tag (depth element name guid folder eol)
+  "Return the bytes of a new ELEMENT's start tag line, DEPTH deep.
+NAME and GUID are its `Name' and `Id', FOLDER its `FolderPath' as the
+view shows it or nil, EOL the file's line end."
+  (encode-coding-string
+   (concat (twincat-st--indent depth) "<" element " Name=\"" name "\" Id=\"" guid "\""
+           (and folder (concat " FolderPath=\"" folder "\\\""))
+           ">" eol)
+   'utf-8-unix))
+
+(defun twincat-st--new-sections (depth sections prefix bodies eol)
+  "Return the bytes of new section elements, DEPTH deep.
+SECTIONS is an alist of (KEY . TEXT); the declaration under the key
+PREFIX + (declaration), and, if BODIES, the body under PREFIX + (body)
+in an `Implementation'.  EOL is the file's line end."
+  (let ((indent (twincat-st--indent depth))
+        (text (lambda (part)
+                (let ((key (append prefix (list part))))
+                  (twincat-st--cdata (twincat-st--new-text key (or (cdr (assoc key sections)) ""))
+                                     eol)))))
+    (concat indent "<Declaration>" (funcall text 'declaration) "</Declaration>" eol
+            (and bodies
+                 (concat indent "<Implementation>" eol
+                         indent "  <ST>" (funcall text 'body) "</ST>" eol
+                         indent "</Implementation>" eol)))))
+
+(defun twincat-st--new-accessor (object member accessor eol guid)
+  "Return the bytes of a new ACCESSOR, \"Get\" or \"Set\", of view MEMBER.
+OBJECT is the object it is new to, EOL its line end, GUID a function
+returning fresh GUIDs."
+  (concat (twincat-st--start-tag 3 accessor accessor (funcall guid) nil eol)
+          (twincat-st--new-sections 4 (twincat-st--view-member-sections member)
+                                    (list accessor)
+                                    (twincat-st--bodies-p object) eol)
+          (twincat-st--indent 3) "</" (encode-coding-string accessor (quote utf-8-unix)) ">" eol))
+
+(defun twincat-st--new-member (object member eol guid)
+  "Return the bytes of the element of view MEMBER, new to OBJECT.
+EOL is OBJECT's line end, GUID a function returning fresh GUIDs."
+  (let ((element (if (eq (twincat-st--view-member-kind member) 'method) "Method" "Property"))
+        (bodies (twincat-st--bodies-p object)))
+    (concat (twincat-st--start-tag 2 element (twincat-st--view-member-name member)
+                                   (funcall guid) (twincat-st--view-member-folder member) eol)
+            (twincat-st--new-sections 3 (twincat-st--view-member-sections member) nil
+                                      (and bodies (equal element "Method")) eol)
+            (mapconcat (lambda (accessor)
+                         (twincat-st--new-accessor object member (car accessor) eol guid))
+                       (twincat-st--view-member-accessors member))
+            (twincat-st--indent 2) "</" element ">" eol)))
+
+(defun twincat-st--refolder (bytes folder)
+  "Return the member element BYTES with its `FolderPath' made FOLDER.
+FOLDER is as the view shows it, or nil for none."
+  (let* ((tag-end (1+ (string-search ">" bytes)))
+         (tag (substring bytes 0 tag-end))
+         (value (and folder (encode-coding-string (concat " FolderPath=\"" folder "\\\"")
+                                                  'utf-8-unix)))
+         (case-fold-search nil))
+    (concat (cond ((string-match " FolderPath=\"[^\"]*\"" tag)
+                   (replace-match (or value "") t t tag))
+                  ((not value) tag)
+                  ((string-match "\\_<Id=\"[^\"]*\"" tag)
+                   (concat (substring tag 0 (match-end 0)) value (substring tag (match-end 0))))
+                  (t (replace-regexp-in-string "[ \t]*/?>\\'" (lambda (end) (concat value end))
+                                               tag t t)))
+            (substring bytes tag-end))))
+
+(defun twincat-st--member-bytes (object original member bytes edits eol guid)
+  "Return the bytes of OBJECT's member ORIGINAL as view MEMBER has it.
+Its original BYTES with those of EDITS that lie within it made, its
+accessors arranged as MEMBER's, and its `FolderPath' MEMBER's
+folder.  EOL is OBJECT's line end, GUID a function returning fresh
+GUIDs."
+  (let* ((element (twincat-st--member-element original))
+         (inner (twincat-st--within edits element))
+         (accessors (twincat-st--member-accessors original))
+         (text (twincat-st--splice
+                bytes (twincat-st--element-beg element) (twincat-st--element-end element)
+                (if (eq (twincat-st--member-kind original) 'property)
+                    (append
+                     (twincat-st--outside inner accessors)
+                     (twincat-st--arrange
+                      accessors (mapcar #'car (twincat-st--view-member-accessors member))
+                      (lambda (name)
+                        (let ((accessor (cl-find name accessors
+                                                 :key #'twincat-st--element-name :test #'equal)))
+                          (if accessor
+                              (twincat-st--splice bytes (twincat-st--element-beg accessor)
+                                                  (twincat-st--element-end accessor)
+                                                  (twincat-st--within inner accessor))
+                            (twincat-st--new-accessor object member name eol guid))))
+                      (twincat-st--element-close element)))
+                  inner))))
+    (if (equal (twincat-st--view-member-folder member) (twincat-st--member-folder original))
+        text
+      (twincat-st--refolder text (twincat-st--view-member-folder member)))))
+
+(defun twincat-st--members-position (object)
+  "Return where OBJECT's first member goes when it has none.
+Before its `LineIds' blocks, or else before its end tag."
+  (or (cadr (car (twincat-st--object-line-ids object)))
+      (twincat-st--element-close (twincat-st--object-element object))))
+
+(defun twincat-st--new-folder (path missing eol guid)
+  "Return the bytes of the new folder PATH and the new folders under it.
+MISSING lists the paths of every folder to be created; EOL is the
+file's line end, GUID a function returning fresh GUIDs.  Subfolders
+are in name order; a folder without them is self-closing."
+  (let ((indent (twincat-st--indent (1+ (length path))))
+        (children (twincat-st--folder-children path missing)))
+    (concat (encode-coding-string
+             (concat indent "<Folder Name=\"" (car (last path)) "\" Id=\"" (funcall guid) "\""
+                     (if children ">" " />")
+                     eol)
+             'utf-8-unix)
+            (and children
+                 (concat (mapconcat (lambda (child)
+                                      (twincat-st--new-folder child missing eol guid))
+                                    children)
+                         indent "</Folder>" eol)))))
+
+(defun twincat-st--folder-children (parent paths)
+  "Return those of PATHS directly under the folder PARENT, in name order.
+PARENT nil is the top level.  Names are compared ignoring case."
+  (sort (cl-remove-if-not (lambda (path) (equal (butlast path) parent)) paths)
+        :key (lambda (path) (downcase (car (last path))))))
+
+(defun twincat-st--folder-edits (object members bytes eol guid)
+  "Return the edits creating the folders view MEMBERS name and OBJECT lacks.
+Each is nested under its parent among its sibling folders, before the
+first whose name sorts after its own ignoring case; a self-closing
+parent is opened for it.  Top-level folders with no siblings go before
+the members.  BYTES are OBJECT's file, EOL its line end, GUID a
+function returning fresh GUIDs."
+  (let* ((folders (twincat-st--object-folders object))
+         (missing nil))
+    (dolist (member members)
+      (let ((folder (twincat-st--view-member-folder member)))
+        (when folder
+          (let ((path (split-string folder "\\\\")))
+            (dotimes (i (length path))
+              (let ((prefix (take (1+ i) path)))
+                (unless (or (assoc prefix folders) (member prefix missing))
+                  (push prefix missing))))))))
+    (let (edits)
+      (dolist (parent (delete-dups
+                       (mapcar #'butlast
+                               (cl-remove-if (lambda (path) (member (butlast path) missing))
+                                             (reverse missing)))))
+        (let ((new (twincat-st--folder-children parent missing))
+              (siblings (cl-remove-if-not (lambda (folder)
+                                            (equal (butlast (car folder)) parent))
+                                          folders))
+              (render (lambda (path) (twincat-st--new-folder path missing eol guid))))
+          (cond
+           (siblings
+            (dolist (path new)
+              (let* ((name (downcase (car (last path))))
+                     (after (cl-find-if (lambda (folder)
+                                          (string< name (downcase (car (last (car folder))))))
+                                        siblings))
+                     (pos (if after
+                              (twincat-st--element-beg (cdr after))
+                            (twincat-st--element-end (cdr (car (last siblings)))))))
+                (push (cl-list* pos pos (funcall render path)) edits))))
+           ((null parent)
+            (let ((pos (or (and (twincat-st--object-members object)
+                                (twincat-st--element-beg
+                                 (twincat-st--member-element
+                                  (car (twincat-st--object-members object)))))
+                           (twincat-st--members-position object))))
+              (push (cl-list* pos pos (mapconcat render new)) edits)))
+           (t
+            (let* ((element (cdr (assoc parent folders)))
+                   (close (twincat-st--element-close element)))
+              (if close
+                  (push (cl-list* close close (mapconcat render new)) edits)
+                (let ((tag (substring bytes (twincat-st--element-beg element)
+                                      (twincat-st--element-tag-end element))))
+                  (string-match "\\`[ \t]*" tag)
+                  (push (cl-list* (twincat-st--element-beg element)
+                                  (twincat-st--element-tag-end element)
+                                  (concat (replace-regexp-in-string "[ \t]*/>\\'" ">" tag t t)
+                                          eol (mapconcat render new)
+                                          (match-string 0 tag) "</Folder>"))
+                        edits))))))))
+      (nreverse edits))))
+
+(defun twincat-st--structure-edits (object members bytes edits)
+  "Return EDITS to OBJECT's BYTES with its members made view MEMBERS.
+EDITS are the section and `LineIds' edits.  The members come in
+MEMBERS' order: new ones written as XAE writes them, deleted ones
+removed, moved ones carrying their bytes and EDITS along, folders
+created as MEMBERS' `{folder}' lines need them."
+  (let* ((eol (twincat-st--object-eol object))
+         (guid (twincat-st--guid-maker bytes))
+         (originals (twincat-st--object-members object))
+         (folder-edits (twincat-st--folder-edits object members bytes eol guid)))
+    (append (twincat-st--outside edits (mapcar #'twincat-st--member-element originals))
+            folder-edits
+            (twincat-st--arrange
+             (mapcar #'twincat-st--member-element originals)
+             (mapcar #'twincat-st--view-member-name members)
+             (lambda (name)
+               (let ((member (cl-find name members :key #'twincat-st--view-member-name
+                                      :test #'equal))
+                     (original (cl-find name originals :key #'twincat-st--member-name
+                                        :test #'equal)))
+                 (if original
+                     (twincat-st--member-bytes object original member bytes edits eol guid)
+                   (twincat-st--new-member object member eol guid))))
+             (twincat-st--members-position object)))))
+
 (defun twincat-st-write (view bytes)
   "Return the object file BYTES rewritten from the ST VIEW.
 BYTES is the original file as a unibyte string; the result is one
 too.  A section whose text in VIEW equals the original's, trailing
 newlines ignored, keeps its original bytes; a changed one is written
 in the file's own line ending, and a changed body's `LineIds' block
-is dropped.  Every other byte is copied.
+is dropped.  Members are matched by name and follow VIEW's order: a
+member or accessor new to the file is written as XAE writes one, with
+a fresh GUID, and the folders its `{folder}' line names are created; a
+member or accessor VIEW lacks is removed, its element and nothing
+else.  Every other byte is copied.
 
 If VIEW can't be mapped back, signals `twincat-st-refused' with data
 \(MESSAGE POSITION), POSITION being the problem's 1-based character
 position in VIEW."
   (let* ((object (twincat-st--read-object bytes))
-         (texts (progn (twincat-st--check-kind object)
-                       (twincat-st--parse-view view object)))
+         (parsed (progn (twincat-st--check-kind object)
+                        (twincat-st--parse view object)))
+         (texts (car parsed))
          (eol (twincat-st--object-eol object))
-         (out bytes)
          edits)
-    ;; EDITS holds (BEG END . REPLACEMENT) for each span of BYTES replaced.
     (dolist (section (twincat-st--object-sections object))
       (let* ((key (twincat-st--section-key section))
              (new (cdr (assoc key texts))))
@@ -860,12 +1179,9 @@ position in VIEW."
               (dolist (block (twincat-st--object-line-ids object))
                 (when (equal (car block) name)
                   (push (cons (cadr block) (cons (cddr block) "")) edits))))))))
-    ;; Splice from the last edit back, so earlier offsets hold.
-    (dolist (edit (sort edits :key #'car :reverse t))
-      (setq out (concat (substring out 0 (car edit))
-                        (cddr edit)
-                        (substring out (cadr edit)))))
-    out))
+    (unless (eq (cdr parsed) 'none)
+      (setq edits (twincat-st--structure-edits object (cdr parsed) bytes edits)))
+    (twincat-st--splice bytes 0 (length bytes) edits)))
 
 ;;;; Files, as bytes
 

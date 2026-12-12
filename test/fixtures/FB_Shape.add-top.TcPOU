@@ -1,0 +1,63 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_Shape" Id="{1f2e3d4c-5b6a-4789-8a9b-0c1d2e3f4a5b}" SpecialFunc="None">
+    <Declaration><![CDATA[FUNCTION_BLOCK FB_Shape
+VAR
+	sides	: INT;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[sides := MAX(sides, 3);]]></ST>
+    </Implementation>
+    <Folder Name="Geometry" Id="{2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d}">
+      <Folder Name="Area" Id="{3b4c5d6e-7f8a-4b9c-8d1e-2f3a4b5c6d7e}" />
+    </Folder>
+    <Folder Name="Tools" Id="{4c5d6e7f-8a9b-4cad-9e2f-3a4b5c6d7e8f}" />
+    <Method Name="Reset" Id="{G}">
+      <Declaration><![CDATA[METHOD Reset
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[sides := 3;]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="Grow" Id="{5d6e7f8a-9bac-4dbe-af30-4b5c6d7e8f90}">
+      <Declaration><![CDATA[METHOD Grow
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[sides := sides + 1;]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="Area" Id="{6e7f8a9b-acbd-4ecf-b041-5c6d7e8f90a1}" FolderPath="Geometry\Area\">
+      <Declaration><![CDATA[METHOD Area : REAL
+VAR_INPUT
+	side	: REAL;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[Area := sides * side * side / 4.0;]]></ST>
+      </Implementation>
+    </Method>
+    <Property Name="Corners" Id="{7f8a9bac-bdce-4fd0-8152-6d7e8f90a1b2}">
+      <Declaration><![CDATA[PROPERTY Corners : INT
+]]></Declaration>
+      <Get Name="Get" Id="{8a9bacbd-cedf-40e1-9263-7e8f90a1b2c3}">
+        <Declaration><![CDATA[VAR
+END_VAR
+]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[Corners := sides;]]></ST>
+        </Implementation>
+      </Get>
+    </Property>
+    <Method Name="Shrink" Id="{9bacbdce-dfe0-41f2-a374-8f90a1b2c3d4}" FolderPath="Tools\">
+      <Declaration><![CDATA[METHOD Shrink
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[sides := sides - 1;]]></ST>
+      </Implementation>
+    </Method>
+    <LineIds Name="FB_Shape.Grow">
+      <LineId Id="2" Count="0" />
+    </LineIds>
+  </POU>
+</TcPlcObject>

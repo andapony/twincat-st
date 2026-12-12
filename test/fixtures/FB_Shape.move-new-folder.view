@@ -1,0 +1,33 @@
+FUNCTION_BLOCK FB_Shape
+VAR
+	sides	: INT;
+END_VAR
+
+{folder 'Geometry\Angle\Interior'}
+METHOD Grow
+sides := sides + 1;
+END_METHOD
+
+{folder 'Geometry\Area'}
+METHOD Area : REAL
+VAR_INPUT
+	side	: REAL;
+END_VAR
+Area := sides * side * side / 4.0;
+END_METHOD
+
+PROPERTY Corners : INT
+GET
+VAR
+END_VAR
+Corners := sides;
+END_GET
+END_PROPERTY
+
+{folder 'Tools\Edit'}
+METHOD Shrink
+sides := sides - 1;
+END_METHOD
+
+sides := MAX(sides, 3);
+END_FUNCTION_BLOCK

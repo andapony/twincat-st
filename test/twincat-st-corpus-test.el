@@ -119,7 +119,7 @@ alist of (KIND . COUNT) for the files of kinds not supported yet;
   "Every object file under the directories is checked."
   (let ((result (twincat-st-corpus-check
                  (list (expand-file-name "fixtures" twincat-st-test-directory)))))
-    (should (equal (plist-get result :checked) 30))
+    (should (equal (plist-get result :checked) 47))
     (should (equal (plist-get result :skipped) nil))
     (should (equal (plist-get result :failures) nil))))
 
