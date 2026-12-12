@@ -74,7 +74,7 @@
   "Return the text of CDATA content RAW: the chunks joined, decoded, LF."
   (let ((pos 0) chunks)
     (while (< pos (length raw))
-      (let ((close (and (string-prefix-p "<![CDATA[" (substring raw pos))
+      (let ((close (and (eq (string-search "<![CDATA[" raw pos) pos)
                         (string-search "]]>" raw pos))))
         (unless close
           (twincat-st--unreadable "Section content other than CDATA"))
@@ -148,7 +148,7 @@
      :eol (if (string-search "\r\n" bytes) "\r\n" "\n")
      :sections (nreverse sections))))
 
-(defun twincat-st--section-text (object key)
+(defun twincat-st--object-text (object key)
   "Return the text of OBJECT's section KEY, or nil if it has none."
   (let ((section (cl-find key (twincat-st--object-sections object)
                           :key #'twincat-st--section-key :test #'equal)))
@@ -177,7 +177,7 @@ DUT's or GVL's view is its declaration alone.  Signals
 `twincat-st-unsupported' for a kind not supported yet."
   (let ((object (twincat-st--read-object bytes)))
     (twincat-st--check-kind object)
-    (concat (twincat-st--norm (or (twincat-st--section-text object '(declaration))
+    (concat (twincat-st--norm (or (twincat-st--object-text object '(declaration))
                                   ""))
             "\n")))
 
@@ -273,6 +273,75 @@ position in VIEW."
   (if (eq (car err) 'twincat-st-refused)
       (concat "can't write the view back: " (nth 1 err))
     (error-message-string err)))
+
+;;;; The visited buffer
+
+;; Like `archive-mode': the buffer holds the view, the file's bytes
+;; are kept buffer-locally, and saving goes through
+;; `write-contents-functions', which merges and writes the bytes
+;; itself.
+
+(defconst twincat-st--object-file-regexp "\\.Tc\\(?:DUT\\|GVL\\)\\'"
+  "Names of the object files twincat-st shows as views.")
+
+(defvar-local twincat-st--bytes nil
+  "The visited object file's bytes, as last read or written.
+Saving maps the view onto these.")
+
+(defun twincat-st--visit ()
+  "Replace the visited object file's text in this buffer with its view."
+  (let* ((bytes (twincat-st--read-bytes buffer-file-name))
+         (view (twincat-st-view bytes)))
+    (let ((inhibit-read-only t)
+          (buffer-undo-list t))
+      (erase-buffer)
+      (insert view))
+    (setq twincat-st--bytes bytes)
+    (unless (eq buffer-undo-list t)
+      (setq buffer-undo-list nil))
+    (set-buffer-modified-p nil)
+    ;; The buffer holds the view's text now, not the file's encoding.
+    (setq buffer-file-coding-system 'utf-8-unix)
+    (setq buffer-saved-size (buffer-size))
+    (add-hook 'write-contents-functions #'twincat-st--save nil t)))
+
+(defun twincat-st--save ()
+  "Write the view back onto the visited object file.
+For `write-contents-functions': merges the view with the file's bytes,
+backs the file up, writes the new bytes untouched and returns t.  If
+the view can't be mapped back, moves point to the problem and signals
+a `user-error', writing nothing."
+  (let ((new (condition-case err
+                 (twincat-st-write (buffer-substring-no-properties
+                                    (point-min) (point-max))
+                                   twincat-st--bytes)
+               (twincat-st-refused
+                (goto-char (nth 2 err))
+                (user-error "%s" (twincat-st--error-message err)))))
+        (setmodes (backup-buffer)))
+    (let ((coding-system-for-write 'no-conversion))
+      (write-region new nil buffer-file-name nil t))
+    (when setmodes
+      (with-demoted-errors "Error setting file modes: %S"
+        (set-file-modes buffer-file-name (nth 0 setmodes))
+        (set-file-extended-attributes buffer-file-name (nth 1 setmodes))))
+    (setq twincat-st--bytes new)
+    ;; `basic-save-buffer' takes this as the buffer's coding system;
+    ;; keep the view's, so auto-save writes the view as text.
+    (setq last-coding-system-used 'utf-8-unix)
+    t))
+
+;;;###autoload
+(define-derived-mode twincat-st-mode prog-mode "TwinCAT-ST"
+  "Major mode for the ST view of a TwinCAT object file.
+Visiting a `.TcDUT' or `.TcGVL' file shows its ST view; saving maps
+the view back onto the file, rewriting only what changed."
+  (when (and buffer-file-name
+             (string-match-p twincat-st--object-file-regexp buffer-file-name))
+    (twincat-st--visit)))
+
+;;;###autoload
+(add-to-list 'auto-mode-alist '("\\.Tc\\(?:DUT\\|GVL\\)\\'" . twincat-st-mode))
 
 ;;;; Command line
 
