@@ -1,0 +1,47 @@
+FUNCTION_BLOCK FB_Lamp
+VAR
+	lit	: BOOL;
+	brightness	: INT;
+END_VAR
+
+PROPERTY PUBLIC Level : INT
+GET
+VAR
+END_VAR
+Level := brightness;
+END_GET
+END_PROPERTY
+
+PROPERTY Switch : BOOL
+SET
+VAR
+END_VAR
+// TRUE turns the lamp on
+(*@ body *)
+lit := Switch;
+END_SET
+END_PROPERTY
+
+{folder 'Settings'}
+{attribute 'monitoring' := 'call'}
+PROPERTY Dim : INT
+GET
+VAR
+END_VAR
+Dim := 100 - brightness;
+END_GET
+SET
+VAR
+END_VAR
+brightness := 100 - Dim;
+END_SET
+END_PROPERTY
+
+METHOD Toggle
+lit := NOT lit;
+END_METHOD
+
+IF NOT lit THEN
+	brightness := 0;
+END_IF
+END_FUNCTION_BLOCK

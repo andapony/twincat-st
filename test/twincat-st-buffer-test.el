@@ -289,20 +289,14 @@ file's bytes as if it had been typed."
     <Implementation>
       <ST><![CDATA[]]></ST>
     </Implementation>
-    <Property Name=\"Busy\" Id=\"{00000000-0000-4000-8000-000000000001}\">
-      <Declaration><![CDATA[PROPERTY Busy : BOOL]]></Declaration>
-      <Get Name=\"Get\" Id=\"{00000000-0000-4000-8000-000000000002}\">
-        <Declaration><![CDATA[VAR
-END_VAR
-]]></Declaration>
-        <Implementation>
-          <ST><![CDATA[Busy := FALSE;]]></ST>
-        </Implementation>
-      </Get>
-    </Property>
+    <Action Name=\"Tick\" Id=\"{00000000-0000-4000-8000-000000000001}\">
+      <Implementation>
+        <ST><![CDATA[x := x + 1;]]></ST>
+      </Implementation>
+    </Action>
   </POU>
 </TcPlcObject>"
-  "An object file of a kind not supported yet: a POU with a property.")
+  "An object file of a kind not supported yet: a POU with an action.")
 
 (ert-deftest twincat-st-buffer-test-unsupported-object-is-shown-read-only ()
   "An object file of a kind not supported yet shows as its XML, read-only."

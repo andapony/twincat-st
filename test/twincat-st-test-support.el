@@ -4,7 +4,7 @@
 
 ;; Loads the package from this checkout (never a stale .elc) and gives
 ;; the suites the fixtures as exact bytes.  Fixtures live in
-;; test/fixtures/ and are written by hand: NAME.TcDUT/.TcGVL is an
+;; test/fixtures/ and are written by hand: NAME.TcPOU (.TcDUT, ...) is an
 ;; object file, NAME.view its ST view, NAME.edited.view an edited view
 ;; and NAME.edited.TcXXX the exact file that edit must write.
 
@@ -65,9 +65,18 @@
                         ; body; edit: a method's body after the marker
   "Fixtures of POUs with methods.")
 
+(defconst twincat-st-test-property-fixtures
+  '("FB_Lamp.TcPOU"     ; properties with Get only, Set only (its declaration
+                        ; needing the marker) and both, in a folder; a method;
+                        ; LineIds; edit: an accessor's body
+    "I_Lamp.TcIO")      ; interface, CRLF: a method, a property with Get in
+                        ; a folder, one with Get and Set; edit: a method's
+                        ; declaration
+  "Fixtures of objects with properties, and of interfaces.")
+
 (defconst twincat-st-test-fixtures
   (append twincat-st-test-declaration-fixtures twincat-st-test-body-fixtures
-          twincat-st-test-method-fixtures)
+          twincat-st-test-method-fixtures twincat-st-test-property-fixtures)
   "Every fixture with a view, an edited view and its expected file.")
 
 (defun twincat-st-test-sibling (fixture suffix)

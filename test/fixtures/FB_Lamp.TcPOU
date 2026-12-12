@@ -1,0 +1,74 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.12">
+  <POU Name="FB_Lamp" Id="{4b7e2a90-1c3d-4e5f-8a6b-7c8d9e0f1a2b}" SpecialFunc="None">
+    <Declaration><![CDATA[FUNCTION_BLOCK FB_Lamp
+VAR
+	lit	: BOOL;
+	brightness	: INT;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[IF NOT lit THEN
+	brightness := 0;
+END_IF]]></ST>
+    </Implementation>
+    <Folder Name="Settings" Id="{5c8f3b01-2d4e-4f60-9b7c-8d9e0f1a2b3c}" />
+    <Property Name="Level" Id="{6d9a4c12-3e5f-4071-8c8d-9e0f1a2b3c4d}">
+      <Declaration><![CDATA[PROPERTY PUBLIC Level : INT]]></Declaration>
+      <Get Name="Get" Id="{7eab5d23-4f60-4182-9d9e-0f1a2b3c4d5e}">
+        <Declaration><![CDATA[VAR
+END_VAR
+]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[Level := brightness;]]></ST>
+        </Implementation>
+      </Get>
+    </Property>
+    <Property Name="Switch" Id="{8fbc6e34-5071-4293-aeaf-1a2b3c4d5e6f}">
+      <Declaration><![CDATA[PROPERTY Switch : BOOL
+]]></Declaration>
+      <Set Name="Set" Id="{90cd7f45-6182-43a4-bfb0-2b3c4d5e6f70}">
+        <Declaration><![CDATA[VAR
+END_VAR
+// TRUE turns the lamp on
+]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[lit := Switch;]]></ST>
+        </Implementation>
+      </Set>
+    </Property>
+    <Property Name="Dim" Id="{a1de8056-7293-44b5-80c1-3c4d5e6f7081}" FolderPath="Settings\">
+      <Declaration><![CDATA[{attribute 'monitoring' := 'call'}
+PROPERTY Dim : INT]]></Declaration>
+      <Get Name="Get" Id="{b2ef9167-83a4-45c6-91d2-4d5e6f708192}">
+        <Declaration><![CDATA[VAR
+END_VAR
+]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[Dim := 100 - brightness;]]></ST>
+        </Implementation>
+      </Get>
+      <Set Name="Set" Id="{c3f0a278-94b5-46d7-a2e3-5e6f708192a3}">
+        <Declaration><![CDATA[VAR
+END_VAR
+]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[brightness := 100 - Dim;]]></ST>
+        </Implementation>
+      </Set>
+    </Property>
+    <Method Name="Toggle" Id="{d401b389-a5c6-47e8-b3f4-6f708192a3b4}">
+      <Declaration><![CDATA[METHOD Toggle
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[lit := NOT lit;]]></ST>
+      </Implementation>
+    </Method>
+    <LineIds Name="FB_Lamp">
+      <LineId Id="3" Count="2" />
+    </LineIds>
+    <LineIds Name="FB_Lamp.Level.Get">
+      <LineId Id="2" Count="0" />
+    </LineIds>
+  </POU>
+</TcPlcObject>

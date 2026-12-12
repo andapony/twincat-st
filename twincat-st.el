@@ -208,46 +208,65 @@
 
 ;;;; Object file -> ST view
 
-(defun twincat-st--member-section-p (object key)
-  "Return non-nil if section KEY belongs to one of OBJECT's methods."
-  (and (= (length key) 2)
-       (cl-find-if (lambda (member)
-                     (and (eq (twincat-st--member-kind member) 'method)
-                          (equal (twincat-st--member-name member) (car key))))
-                   (twincat-st--object-members object))))
+(defun twincat-st--bodies-p (object)
+  "Return non-nil if OBJECT and its members have bodies: if it is a POU.
+An interface's members, and a DUT or GVL, are declarations alone."
+  (eq (twincat-st--object-kind object) 'pou))
+
+(defun twincat-st--accessors (object name)
+  "Return the accessors of OBJECT's property NAME, \"Get\" or \"Set\".
+They are listed in file order."
+  (delete-dups
+   (cl-loop for section in (twincat-st--object-sections object)
+            for key = (twincat-st--section-key section)
+            when (and (= (length key) 3) (equal (car key) name))
+            collect (cadr key))))
+
+(defun twincat-st--parts (object prefix)
+  "Return the keys of a declaration and, if OBJECT has bodies, a body.
+Each key starts with the list PREFIX."
+  (cons (append prefix '(declaration))
+        (and (twincat-st--bodies-p object) (list (append prefix '(body))))))
+
+(defun twincat-st--expected-keys (object)
+  "Return the keys of the sections OBJECT's view holds.
+The object's own, then each member's: a method's declaration and
+body, a property's declaration and each accessor's declaration and
+body.  Bodies only if OBJECT has them."
+  (append (if (memq (twincat-st--object-kind object) '(dut gvl))
+              '((declaration))
+            (twincat-st--parts object nil))
+          (mapcan (lambda (member)
+                    (let ((name (twincat-st--member-name member)))
+                      (if (eq (twincat-st--member-kind member) 'property)
+                          (cons (list name 'declaration)
+                                (mapcan (lambda (accessor)
+                                          (twincat-st--parts object (list name accessor)))
+                                        (twincat-st--accessors object name)))
+                        (twincat-st--parts object (list name)))))
+                  (twincat-st--object-members object))))
 
 (defun twincat-st--check-kind (object)
   "Signal `twincat-st-unsupported' unless OBJECT's kind is supported.
-A POU is supported when it has a body, and members only if they are
-methods, each with a declaration and a body.  A POU with properties
-is signalled as of kind `property'."
-  (let ((kind (twincat-st--object-kind object))
-        (keys (mapcar #'twincat-st--section-key
-                      (twincat-st--object-sections object)))
-        (kinds (mapcar #'twincat-st--member-kind
-                       (twincat-st--object-members object))))
-    (unless (memq kind '(dut gvl))
-      (unless (and (eq kind 'pou)
-                   (member '(body) keys)
-                   (cl-every (lambda (key)
-                               (or (null (cdr key))
-                                   (twincat-st--member-section-p object key)))
-                             keys)
-                   (cl-every (lambda (member)
-                               (let ((name (twincat-st--member-name member)))
-                                 (and (member (list name 'declaration) keys)
-                                      (member (list name 'body) keys))))
-                             (twincat-st--object-members object)))
-        (signal 'twincat-st-unsupported
-                (list (if (and (eq kind 'pou) (memq 'property kinds)
-                               (cl-every (lambda (k) (memq k '(method property)))
-                                         kinds))
-                          'property
-                        kind)))))))
+DUTs and GVLs are.  A POU or an interface is when its members are
+methods and properties with accessors `Get' and `Set', and its
+sections are those of such an object: a POU's each with a body."
+  (let ((keys (mapcar #'twincat-st--section-key (twincat-st--object-sections object)))
+        (expected (twincat-st--expected-keys object)))
+    (unless (and (cl-every (lambda (member)
+                             (memq (twincat-st--member-kind member) '(method property)))
+                           (twincat-st--object-members object))
+                 (cl-every (lambda (key)
+                             (or (/= (length key) 3) (member (cadr key) '("Get" "Set"))))
+                           keys)
+                 (= (length keys) (length expected))
+                 (cl-every (lambda (key) (member key keys)) expected))
+      (signal 'twincat-st-unsupported (list (twincat-st--object-kind object))))))
 
 (defun twincat-st--lines (text)
-  "Return the lines of TEXT as the view shows them: none for empty TEXT."
-  (let ((text (twincat-st--norm text)))
+  "Return the lines of TEXT as the view shows them: none for empty TEXT.
+TEXT nil, a section the object lacks, has none either."
+  (let ((text (twincat-st--norm (or text ""))))
     (and (not (equal text "")) (split-string text "\n"))))
 
 (defconst twincat-st--split-header-regexp
@@ -277,22 +296,32 @@ else through its first header line; with neither it is all of LINES."
 (defun twincat-st--pair (declaration body)
   "Return the view lines of DECLARATION followed by BODY.
 They are separated by `twincat-st--body-marker' where the split rule
-would not find the boundary between them, and only there."
+would not find the boundary between them, and only there.  BODY nil,
+for an interface's sections, gives DECLARATION's lines alone."
   (let ((dl (twincat-st--lines declaration))
         (bl (twincat-st--lines body)))
     (append dl
-            (unless (= (twincat-st--split (append dl bl)) (length dl))
+            (unless (or (null body)
+                        (= (twincat-st--split (append dl bl)) (length dl)))
               (list twincat-st--body-marker))
             bl)))
 
-(defun twincat-st--closing-line (lines)
-  "Return the line closing a POU whose declaration is among LINES.
+(defconst twincat-st--closed-kinds
+  '((pou "FUNCTION_BLOCK" "FUNCTION" "PROGRAM")
+    (itf "INTERFACE"))
+  "The kinds of object whose view ends in a closing line, and their headers.")
+
+(defun twincat-st--closing-line (lines kind)
+  "Return the line closing an object of KIND whose declaration is among LINES.
 Return (CLOSING . INDEX), INDEX that of the header line naming the
-POU's kind, or nil when no line is such a header."
-  (let ((case-fold-search t) (i 0) found)
+object's kind, or nil when no line is such a header."
+  (let ((case-fold-search t)
+        (regexp (concat "\\`[ \t]*\\("
+                        (regexp-opt (cdr (assq kind twincat-st--closed-kinds)))
+                        "\\)\\_>"))
+        (i 0) found)
     (while (and lines (not found))
-      (when (string-match "\\`[ \t]*\\(FUNCTION_BLOCK\\|FUNCTION\\|PROGRAM\\)\\_>"
-                          (car lines))
+      (when (string-match regexp (car lines))
         (setq found (cons (concat "END_" (upcase (match-string 1 (car lines))))
                           i)))
       (setq i (1+ i) lines (cdr lines)))
@@ -301,38 +330,41 @@ POU's kind, or nil when no line is such a header."
 (defun twincat-st-view (bytes)
   "Return the ST view of the object file BYTES, a unibyte string.
 The view is a string with LF line ends, ending in one newline.  A
-DUT's or GVL's view is its declaration alone; a POU's is its
-declaration, its methods in file order, each closed by a generated
-`END_METHOD', its body and a generated closing `END_...' line.  Signals
-`twincat-st-unreadable' if BYTES is not an object file, and
-`twincat-st-unsupported' for a kind not supported yet."
+DUT's or GVL's view is its declaration alone.  A POU's is its
+declaration, its methods and properties in file order, its body and a
+generated closing `END_...' line; an interface's the same without
+bodies, closed by `END_INTERFACE'.  Signals `twincat-st-unreadable' if
+BYTES is not an object file, and `twincat-st-unsupported' for a kind
+not supported yet."
   (let* ((object (twincat-st--read-object bytes))
+         (kind (twincat-st--object-kind object))
          (declaration (progn (twincat-st--check-kind object)
                              (or (twincat-st--object-text object '(declaration))
                                  ""))))
-    (if (eq (twincat-st--object-kind object) 'pou)
+    (if (assq kind twincat-st--closed-kinds)
         (let ((closing (car (twincat-st--closing-line
-                             (twincat-st--lines declaration)))))
+                             (twincat-st--lines declaration) kind))))
           (unless closing
-            (signal 'twincat-st-unsupported '(pou)))
+            (signal 'twincat-st-unsupported (list kind)))
           (concat (mapconcat #'identity
-                             (append (twincat-st--pou-lines object declaration)
+                             (append (twincat-st--object-lines object declaration)
                                      (list closing))
                              "\n")
                   "\n"))
       (concat (twincat-st--norm declaration) "\n"))))
 
-(defun twincat-st--pou-lines (object declaration)
-  "Return the view lines of the POU OBJECT, DECLARATION its declaration.
-Without members, the declaration and body are paired.  With members,
-each follows the declaration after a blank line, in file order, and
-the body after another, unless it is empty."
+(defun twincat-st--object-lines (object declaration)
+  "Return the view lines of the POU or interface OBJECT.
+DECLARATION is its declaration.  Without members, the declaration and
+body are paired.  With members, each follows the declaration after a
+blank line, in file order, and the body after another, unless it is
+empty or OBJECT, an interface, has none."
   (let ((body (twincat-st--object-text object '(body)))
         (members (twincat-st--object-members object)))
     (if (null members)
         (twincat-st--pair declaration body)
       (append (twincat-st--lines declaration)
-              (mapcan (lambda (member) (cons "" (twincat-st--method-lines object member)))
+              (mapcan (lambda (member) (cons "" (twincat-st--member-lines object member)))
                       members)
               (let ((lines (twincat-st--lines body)))
                 (and lines (cons "" lines)))))))
@@ -341,16 +373,32 @@ the body after another, unless it is empty."
   "Return the view line putting a member in FOLDER, `A\\B'."
   (format "{folder '%s'}" folder))
 
-(defun twincat-st--method-lines (object member)
-  "Return the view lines of OBJECT's method MEMBER.
-Its `{folder}' line if it has a folder, its declaration and body
-paired, and a generated `END_METHOD'."
-  (let ((name (twincat-st--member-name member))
-        (folder (twincat-st--member-folder member)))
+(defun twincat-st--member-lines (object member)
+  "Return the view lines of OBJECT's method or property MEMBER.
+Its `{folder}' line if it has a folder.  A method's declaration and
+body paired, and a generated `END_METHOD'.  A property's declaration,
+then each accessor's as `GET' or `SET', its declaration and body
+paired, and `END_GET' or `END_SET'; then a generated `END_PROPERTY'.
+In an interface, the bodies are left out."
+  (let* ((name (twincat-st--member-name member))
+         (folder (twincat-st--member-folder member))
+         (text (lambda (&rest key)
+                 (twincat-st--object-text object (cons name key)))))
     (append (and folder (list (twincat-st--folder-line folder)))
-            (twincat-st--pair (twincat-st--object-text object (list name 'declaration))
-                              (twincat-st--object-text object (list name 'body)))
-            (list "END_METHOD"))))
+            (if (eq (twincat-st--member-kind member) 'method)
+                (append (twincat-st--pair (funcall text 'declaration)
+                                          (funcall text 'body))
+                        (list "END_METHOD"))
+              (append (twincat-st--lines (funcall text 'declaration))
+                      (mapcan (lambda (accessor)
+                                (let ((word (upcase accessor)))
+                                  (append (list word)
+                                          (twincat-st--pair
+                                           (funcall text accessor 'declaration)
+                                           (funcall text accessor 'body))
+                                          (list (concat "END_" word)))))
+                              (twincat-st--accessors object name))
+                      (list "END_PROPERTY"))))))
 
 ;;;; ST view -> sections
 
@@ -363,7 +411,7 @@ The message is prefixed with the line number of POS."
                         (apply #'format format args))
                 (1+ pos))))
 
-(defconst twincat-st--reserved-line-regexp
+(defconst twincat-st--structure-line-regexp
   (concat "^\\(?:"
           (regexp-opt '("END_METHOD" "END_PROPERTY" "GET" "END_GET" "SET" "END_SET"
                         "END_FUNCTION_BLOCK" "END_PROGRAM" "END_FUNCTION"
@@ -384,14 +432,17 @@ OFFSET is the character offset of the line's start in VIEW."
       (pop lines))
     (nreverse lines)))
 
-;; A member as the view holds it.  KIND is `method'; NAME the name its
-;; header line gives it; FOLDER the folder its `{folder}' line names,
-;; or nil.  OFFSET and FOLDER-OFFSET are the character offsets in the
-;; view of its header line and of its `{folder}' line (nil without
-;; one).  SECTIONS is an alist of ((declaration) . TEXT) and ((body)
-;; . TEXT).
+;; A member as the view holds it.  KIND is `method' or `property';
+;; NAME the name its header line gives it; FOLDER the folder its
+;; `{folder}' line names, or nil.  OFFSET and FOLDER-OFFSET are the
+;; character offsets in the view of its header line and of its
+;; `{folder}' line (nil without one).  SECTIONS is an alist of (KEY
+;; . TEXT), KEY relative to the member: (declaration), (body),
+;; ("Get" declaration), ...  ACCESSORS lists a property's accessors in
+;; view order as (NAME . OFFSET), NAME "Get" or "Set", OFFSET that of
+;; its `GET' or `SET' line.
 (cl-defstruct (twincat-st--view-member (:constructor twincat-st--view-member-create))
-  kind name folder offset folder-offset sections)
+  kind name folder offset folder-offset sections accessors)
 
 (defconst twincat-st--member-name-regexp
   (concat "\\`\\(?:METHOD\\|PROPERTY\\)"
@@ -402,14 +453,19 @@ OFFSET is the character offset of the line's start in VIEW."
 (defun twincat-st--line-role (text)
   "Return what the view line TEXT is to the view's structure.
 `header' for a line starting a member, `folder' for a `{folder}' line,
-`end-method' for `END_METHOD', `marker' for the body marker,
-`reserved' for any other line the view generates, nil for code."
+`end-method' for `END_METHOD', `end-property' for `END_PROPERTY',
+`accessor' for `GET' or `SET', `end-accessor' for `END_GET' or
+`END_SET', `marker' for the body marker, `reserved' for any other line
+the view generates, nil for code."
   (let ((case-fold-search nil))
     (cond ((string-match-p "\\`\\(?:METHOD\\|PROPERTY\\)\\_>" text) 'header)
           ((string-match-p "\\`{folder '[^\n]*'}[ \t]*\\'" text) 'folder)
           ((string-match-p "\\`END_METHOD[ \t]*\\'" text) 'end-method)
+          ((string-match-p "\\`END_PROPERTY[ \t]*\\'" text) 'end-property)
+          ((string-match-p "\\`\\(?:GET\\|SET\\)[ \t]*\\'" text) 'accessor)
+          ((string-match-p "\\`END_\\(?:GET\\|SET\\)[ \t]*\\'" text) 'end-accessor)
           ((equal (string-trim-right text) twincat-st--body-marker) 'marker)
-          ((string-match-p twincat-st--reserved-line-regexp text) 'reserved))))
+          ((string-match-p twincat-st--structure-line-regexp text) 'reserved))))
 
 (defun twincat-st--blank-p (line)
   "Return non-nil if LINE, (OFFSET . TEXT), is blank."
@@ -421,12 +477,15 @@ OFFSET is the character offset of the line's start in VIEW."
 
 (defun twincat-st--refuse-line (view line)
   "Refuse VIEW at LINE, (OFFSET . TEXT), a generated line out of place."
-  (twincat-st--refuse view (car line)
-                      (pcase (twincat-st--line-role (cdr line))
-                        ('end-method "`%s' closes no `METHOD'")
-                        ('folder "`%s' belongs directly above a member, above its pragmas")
-                        (_ "`%s' is a line the view generates"))
-                      (cdr line)))
+  (let ((text (cdr line)))
+    (pcase (twincat-st--line-role text)
+      ((or 'end-method 'end-property 'end-accessor)
+       (twincat-st--refuse view (car line) "`%s' closes no `%s'"
+                           text (substring (string-trim-right text) 4)))
+      ('folder
+       (twincat-st--refuse view (car line)
+                           "`%s' belongs directly above a member, above its pragmas" text))
+      (_ (twincat-st--refuse view (car line) "`%s' is a line the view generates" text)))))
 
 (defun twincat-st--check-code (view lines)
   "Refuse VIEW at the first of LINES, each (OFFSET . TEXT), that isn't code."
@@ -434,15 +493,17 @@ OFFSET is the character offset of the line's start in VIEW."
     (when (twincat-st--line-role (cdr line))
       (twincat-st--refuse-line view line))))
 
-(defun twincat-st--unpair (view lines)
+(defun twincat-st--unpair (view lines bodies)
   "Return LINES, each (OFFSET . TEXT), as (DECLARATION . BODY) texts.
 They split at the body marker if LINES hold one, else by the split
-rule.  Refuses VIEW at a second marker or another generated line."
+rule.  Refuses VIEW at a second marker or another generated line.
+Unless BODIES, LINES are a declaration alone, BODY is nil and a
+marker is refused too."
   (let ((i 0) marker)
     (dolist (line lines)
       (pcase (twincat-st--line-role (cdr line))
         ((or 'nil 'header))
-        ('marker
+        ((and 'marker (guard bodies))
          (when marker
            (twincat-st--refuse view (car line) "`%s' may appear only once"
                                twincat-st--body-marker))
@@ -450,58 +511,135 @@ rule.  Refuses VIEW at a second marker or another generated line."
         (_ (twincat-st--refuse-line view line)))
       (setq i (1+ i)))
     (let* ((texts (mapcar #'cdr lines))
-           (split (or marker (twincat-st--split texts))))
+           (split (cond ((not bodies) (length texts))
+                        (marker)
+                        (t (twincat-st--split texts)))))
       (cons (mapconcat #'identity (take split texts) "\n")
-            (mapconcat #'identity (nthcdr (if marker (1+ split) split) texts) "\n")))))
+            (and bodies
+                 (mapconcat #'identity (nthcdr (if marker (1+ split) split) texts)
+                            "\n"))))))
 
-(defun twincat-st--parse-member (view prefix header inner)
+(defun twincat-st--own-sections (pair)
+  "Return PAIR, (DECLARATION . BODY), as an alist of sections.
+A nil BODY, in an interface, is no section."
+  (cons (cons '(declaration) (car pair))
+        (and (cdr pair) (list (cons '(body) (cdr pair))))))
+
+(defun twincat-st--take-folder (prefix)
+  "Return the lines PREFIX above a header as (FOLDER OFFSET . REST).
+FOLDER is what PREFIX's first line, a `{folder}' line, names, and
+OFFSET that line's; without one both are nil and REST is PREFIX."
+  (if (and prefix (eq (twincat-st--line-role (cdar prefix)) 'folder))
+      (let ((line (car prefix)))
+        (string-match "\\`{folder '\\([^\n]*\\)'}" (cdr line))
+        (cl-list* (match-string 1 (cdr line)) (car line) (cdr prefix)))
+    (cons nil (cons nil prefix))))
+
+(defun twincat-st--header-name (view header kind)
+  "Return the name the member HEADER line of VIEW gives, or refuse VIEW.
+KIND, \"method\" or \"property\", names what the line starts."
+  (or (let ((case-fold-search t))
+        (and (string-match twincat-st--member-name-regexp (cdr header))
+             (match-string 1 (cdr header))))
+      (twincat-st--refuse view (car header) "`%s' names no %s" (cdr header) kind)))
+
+(defun twincat-st--parse-method (view prefix header inner bodies)
   "Return a method of VIEW as a `twincat-st--view-member'.
 PREFIX are its lines above its HEADER line, its `{folder}' line and
 pragmas; INNER those between HEADER and its `END_METHOD'.  Each line
-is (OFFSET . TEXT)."
-  (let (folder folder-offset)
-    (when (and prefix (eq (twincat-st--line-role (cdar prefix)) 'folder))
-      (let ((line (pop prefix)))
-        (string-match "\\`{folder '\\([^\n]*\\)'}" (cdr line))
-        (setq folder (match-string 1 (cdr line))
-              folder-offset (car line))))
-    (let ((name (let ((case-fold-search t))
-                  (and (string-match twincat-st--member-name-regexp (cdr header))
-                       (match-string 1 (cdr header))))))
-      (unless name
-        (twincat-st--refuse view (car header) "`%s' names no method" (cdr header)))
-      (let ((pair (twincat-st--unpair view (append prefix (list header) inner))))
-        (twincat-st--view-member-create
-         :kind 'method :name name :folder folder
-         :offset (car header) :folder-offset folder-offset
-         :sections (list (cons '(declaration) (car pair))
-                         (cons '(body) (cdr pair))))))))
+is (OFFSET . TEXT).  Unless BODIES, the method has a declaration alone."
+  (pcase-let ((`(,folder ,folder-offset . ,prefix) (twincat-st--take-folder prefix)))
+    (let ((name (twincat-st--header-name view header "method")))
+      (twincat-st--view-member-create
+       :kind 'method :name name :folder folder
+       :offset (car header) :folder-offset folder-offset
+       :sections (twincat-st--own-sections
+                  (twincat-st--unpair view (append prefix (list header) inner) bodies))))))
 
-(defun twincat-st--parse-members (view lines)
+(defun twincat-st--parse-property (view prefix header inner bodies)
+  "Return a property of VIEW as a `twincat-st--view-member'.
+PREFIX are its lines above its HEADER line, its `{folder}' line and
+pragmas; INNER those between HEADER and its `END_PROPERTY': the rest
+of its declaration, then its accessors, each from its `GET' or `SET'
+line to its `END_GET' or `END_SET'.  Each line is (OFFSET . TEXT).
+Unless BODIES, accessors have a declaration alone."
+  (pcase-let ((`(,folder ,folder-offset . ,prefix) (twincat-st--take-folder prefix)))
+    (let* ((name (twincat-st--header-name view header "property"))
+           (start (or (cl-position 'accessor inner
+                                   :key (lambda (line) (twincat-st--line-role (cdr line))))
+                      (length inner)))
+           (rest (nthcdr start inner))
+           (sections (list (cons '(declaration)
+                                 (twincat-st--join (append prefix (list header)
+                                                           (take start inner))))))
+           accessors)
+      (twincat-st--check-code view prefix)
+      (twincat-st--check-code view (take start inner))
+      (while rest
+        (let ((line (pop rest)))
+          (cond
+           ((twincat-st--blank-p line))
+           ((not (eq (twincat-st--line-role (cdr line)) 'accessor))
+            (if (twincat-st--line-role (cdr line))
+                (twincat-st--refuse-line view line)
+              (twincat-st--refuse view (car line)
+                                  "`%s' is outside `GET' and `SET' in property `%s'"
+                                  (cdr line) name)))
+           (t
+            (let* ((word (string-trim-right (cdr line)))
+                   (accessor (capitalize word))
+                   (end (concat "END_" word))
+                   lines close)
+              (when (assoc accessor accessors)
+                (twincat-st--refuse view (car line) "a second `%s' in property `%s'"
+                                    word name))
+              (while (and rest (not close))
+                (let ((next (pop rest)))
+                  (pcase (twincat-st--line-role (cdr next))
+                    ('end-accessor
+                     (if (equal (string-trim-right (cdr next)) end)
+                         (setq close next)
+                       (twincat-st--refuse-line view next)))
+                    ('accessor (setq rest nil))
+                    (_ (push next lines)))))
+              (unless close
+                (twincat-st--refuse view (car line) "`%s' has no `%s'" word end))
+              (push (cons accessor (car line)) accessors)
+              (dolist (section (twincat-st--own-sections
+                                (twincat-st--unpair view (nreverse lines) bodies)))
+                (push (cons (cons accessor (car section)) (cdr section)) sections)))))))
+      (twincat-st--view-member-create
+       :kind 'property :name name :folder folder
+       :offset (car header) :folder-offset folder-offset
+       :sections (nreverse sections) :accessors (nreverse accessors)))))
+
+(defun twincat-st--parse-members (view lines bodies)
   "Return LINES of VIEW, from its first member on, as (MEMBERS . BODY).
 MEMBERS are `twincat-st--view-member's in view order, BODY the lines
 after the last member and the blank line that separates them.  Every
 line is (OFFSET . TEXT).  A member's lines run from the blank line
-after the previous member, if any, to its `END_METHOD'."
+after the previous member, if any, to its `END_METHOD' or
+`END_PROPERTY'.  Unless BODIES, members have declarations alone."
   (let (members body)
     (while lines
       (let (prefix header inner end)
         (while (not (eq (twincat-st--line-role (cdar lines)) 'header))
           (push (pop lines) prefix))
         (setq header (pop lines))
-        (when (string-prefix-p "PROPERTY" (cdr header))
-          (twincat-st--refuse view (car header) "`%s': properties aren't supported yet"
-                              (cdr header)))
-        (while (and lines (not end))
-          (let ((line (pop lines)))
-            (pcase (twincat-st--line-role (cdr line))
-              ('end-method (setq end line))
-              ('header (setq lines nil))
-              (_ (push line inner)))))
-        (unless end
-          (twincat-st--refuse view (car header) "`%s' has no `END_METHOD'" (cdr header)))
-        (push (twincat-st--parse-member view (nreverse prefix) header (nreverse inner))
-              members)
+        (let* ((property (string-prefix-p "PROPERTY" (cdr header)))
+               (closer (if property 'end-property 'end-method)))
+          (while (and lines (not end))
+            (let* ((line (pop lines))
+                   (role (twincat-st--line-role (cdr line))))
+              (cond ((eq role closer) (setq end line))
+                    ((eq role 'header) (setq lines nil))
+                    (t (push line inner)))))
+          (unless end
+            (twincat-st--refuse view (car header) "`%s' has no `%s'" (cdr header)
+                                (if property "END_PROPERTY" "END_METHOD")))
+          (push (funcall (if property #'twincat-st--parse-property #'twincat-st--parse-method)
+                         view (nreverse prefix) header (nreverse inner) bodies)
+                members))
         (let (between)
           (while (and lines (not (eq (twincat-st--line-role (cdar lines)) 'header)))
             (push (pop lines) between))
@@ -513,18 +651,22 @@ after the previous member, if any, to its `END_METHOD'."
             (setq body between)))))
     (cons (nreverse members) body)))
 
-(defun twincat-st--parse-pou (view)
-  "Return the POU VIEW parsed, as (SECTIONS MEMBERS CLOSING).
-SECTIONS is an alist of the object's own sections, (KEY . TEXT);
-MEMBERS the view's members, `twincat-st--view-member's, in view
-order; CLOSING the offset of the closing line.  Signals
+(defun twincat-st--parse-object (view object)
+  "Return VIEW of the POU or interface OBJECT parsed.
+The result is (SECTIONS MEMBERS CLOSING).  SECTIONS is an alist of
+the object's own sections, (KEY . TEXT); MEMBERS the view's members,
+`twincat-st--view-member's, in view order; CLOSING the offset of the
+closing line.  Signals
 `twincat-st-refused' when VIEW can't be mapped back."
-  (let* ((lines (twincat-st--view-lines view))
-         (closing (twincat-st--closing-line (mapcar #'cdr lines)))
+  (let* ((kind (twincat-st--object-kind object))
+         (bodies (twincat-st--bodies-p object))
+         (lines (twincat-st--view-lines view))
+         (closing (twincat-st--closing-line (mapcar #'cdr lines) kind))
          (last (car (last lines)))
          (case-fold-search nil))
     (unless closing
-      (twincat-st--refuse view 0 "no FUNCTION_BLOCK, PROGRAM or FUNCTION header"))
+      (twincat-st--refuse view 0 "no %s header"
+                          (if bodies "FUNCTION_BLOCK, PROGRAM or FUNCTION" "INTERFACE")))
     (unless (and (< (cdr closing) (1- (length lines)))
                  (string-match-p (concat "\\`" (car closing) "[ \t]*\\'") (cdr last)))
       (twincat-st--refuse view (if last (car last) 0)
@@ -533,40 +675,82 @@ order; CLOSING the offset of the closing line.  Signals
     (let ((first (cl-position 'header lines
                               :key (lambda (line) (twincat-st--line-role (cdr line))))))
       (if (not first)
-          (let ((pair (twincat-st--unpair view lines)))
-            (list (list (cons '(declaration) (car pair)) (cons '(body) (cdr pair)))
-                  nil (car last)))
+          (list (twincat-st--own-sections (twincat-st--unpair view lines bodies))
+                nil (car last))
         ;; The first member starts at the pragmas and `{folder}' line
         ;; right above its header; the declaration ends before them.
         (while (and (> first 0) (string-prefix-p "{" (cdr (nth (1- first) lines))))
           (setq first (1- first)))
         (let ((head (take first lines))
-              (parsed (twincat-st--parse-members view (nthcdr first lines))))
+              (parsed (twincat-st--parse-members view (nthcdr first lines) bodies)))
           (when (and head (twincat-st--blank-p (car (last head))))
             (setq head (butlast head)))
           (twincat-st--check-code view head)
           (twincat-st--check-code view (cdr parsed))
-          (list (list (cons '(declaration) (twincat-st--join head))
-                      (cons '(body) (twincat-st--join (cdr parsed))))
+          (unless bodies
+            (let ((stray (cl-find-if-not #'twincat-st--blank-p (cdr parsed))))
+              (when stray
+                (twincat-st--refuse view (car stray)
+                                    "`%s' belongs to no member: an interface has no body"
+                                    (cdr stray)))))
+          (list (twincat-st--own-sections
+                 (cons (twincat-st--join head)
+                       (and bodies (twincat-st--join (cdr parsed)))))
                 (car parsed) (car last)))))))
 
+(defun twincat-st--check-accessors (view object member)
+  "Refuse VIEW unless the property MEMBER has OBJECT's accessors, in order.
+Adding, deleting and reordering accessors aren't supported yet."
+  (let ((name (twincat-st--view-member-name member))
+        (file (twincat-st--accessors object (twincat-st--view-member-name member)))
+        (accessors (twincat-st--view-member-accessors member)))
+    (dolist (accessor accessors)
+      (unless (member (car accessor) file)
+        (twincat-st--refuse view (cdr accessor)
+                            "property `%s' has no `%s' in the file: adding accessors isn't supported yet"
+                            name (upcase (car accessor)))))
+    (dolist (accessor file)
+      (unless (assoc accessor accessors)
+        (twincat-st--refuse view (twincat-st--view-member-offset member)
+                            "property `%s' lacks its `%s': deleting accessors isn't supported yet"
+                            name (upcase accessor))))
+    (cl-loop for accessor in accessors
+             for expected in file
+             unless (equal (car accessor) expected)
+             do (twincat-st--refuse view (cdr accessor)
+                                    "`%s' is out of the file's order in property `%s'"
+                                    (upcase (car accessor)) name))))
+
 (defun twincat-st--check-members (view object members closing)
-  "Refuse VIEW unless its MEMBERS are OBJECT's, in order and folder.
+  "Refuse VIEW unless its MEMBERS are OBJECT's, in order, kind and folder.
 Adding, deleting, renaming, reordering and moving members aren't
-supported yet.  CLOSING is the offset of VIEW's closing line, where a
-member missing after the last is refused."
-  (let ((names (mapcar #'twincat-st--member-name (twincat-st--object-members object)))
-        seen)
+supported yet, nor a property's accessors changing.  CLOSING is the
+offset of VIEW's closing line, where a member missing after the last
+is refused."
+  (let* ((originals (twincat-st--object-members object))
+         (names (mapcar #'twincat-st--member-name originals))
+         (original (lambda (name)
+                     (cl-find name originals :key #'twincat-st--member-name :test #'equal)))
+         (kind-of (lambda (member)
+                    (symbol-name (if (twincat-st--member-p member)
+                                     (twincat-st--member-kind member)
+                                   (twincat-st--view-member-kind member)))))
+         seen)
     (dolist (member members)
-      (let ((name (twincat-st--view-member-name member)))
+      (let ((name (twincat-st--view-member-name member))
+            (offset (twincat-st--view-member-offset member)))
         (cond
          ((member name seen)
-          (twincat-st--refuse view (twincat-st--view-member-offset member)
-                              "a second method `%s'" name))
-         ((not (member name names))
-          (twincat-st--refuse view (twincat-st--view-member-offset member)
-                              "no method `%s' in the file: adding or renaming members isn't supported yet"
-                              name)))
+          (twincat-st--refuse view offset "a second %s `%s'" (funcall kind-of member) name))
+         ((not (funcall original name))
+          (twincat-st--refuse view offset
+                              "no %s `%s' in the file: adding or renaming members isn't supported yet"
+                              (funcall kind-of member) name))
+         ((not (eq (twincat-st--view-member-kind member)
+                   (twincat-st--member-kind (funcall original name))))
+          (twincat-st--refuse view offset "`%s' is a %s in the file, not a %s"
+                              name (funcall kind-of (funcall original name))
+                              (funcall kind-of member))))
         (push name seen)))
     (dolist (name names)
       (unless (member name seen)
@@ -576,30 +760,31 @@ member missing after the last is refused."
                                          :key #'twincat-st--view-member-name
                                          :test #'equal))))
           (twincat-st--refuse view (if next (twincat-st--view-member-offset next) closing)
-                              "method `%s' is missing: deleting members isn't supported yet"
-                              name))))
+                              "%s `%s' is missing: deleting members isn't supported yet"
+                              (funcall kind-of (funcall original name)) name))))
     (cl-loop for member in members
              for name in names
              unless (equal (twincat-st--view-member-name member) name)
              do (twincat-st--refuse view (twincat-st--view-member-offset member)
-                                    "method `%s' is out of the file's order: reordering members isn't supported yet"
+                                    "%s `%s' is out of the file's order: reordering members isn't supported yet"
+                                    (funcall kind-of member)
                                     (twincat-st--view-member-name member)))
     (dolist (member members)
       (let ((name (twincat-st--view-member-name member)))
         (unless (equal (twincat-st--view-member-folder member)
-                       (twincat-st--member-folder
-                        (cl-find name (twincat-st--object-members object)
-                                 :key #'twincat-st--member-name :test #'equal)))
+                       (twincat-st--member-folder (funcall original name)))
           (twincat-st--refuse view (or (twincat-st--view-member-folder-offset member)
                                        (twincat-st--view-member-offset member))
-                              "method `%s' changes folder: moving members isn't supported yet"
-                              name))))))
+                              "%s `%s' changes folder: moving members isn't supported yet"
+                              (funcall kind-of member) name))
+        (when (eq (twincat-st--view-member-kind member) 'property)
+          (twincat-st--check-accessors view object member))))))
 
 (defun twincat-st--parse-view (view object)
   "Return VIEW's sections for OBJECT as an alist of (KEY . TEXT).
 Signals `twincat-st-refused' when VIEW can't be mapped onto OBJECT."
-  (if (eq (twincat-st--object-kind object) 'pou)
-      (pcase-let ((`(,sections ,members ,closing) (twincat-st--parse-pou view)))
+  (if (assq (twincat-st--object-kind object) twincat-st--closed-kinds)
+      (pcase-let ((`(,sections ,members ,closing) (twincat-st--parse-object view object)))
         (twincat-st--check-members view object members closing)
         (append sections
                 (mapcan (lambda (member)
@@ -615,7 +800,7 @@ Signals `twincat-st-refused' when VIEW can't be mapped onto OBJECT."
   "Return the DUT or GVL VIEW's sections for OBJECT as an alist.
 Signals `twincat-st-refused' when VIEW holds a line it can't."
   (let ((case-fold-search nil))
-    (when (string-match twincat-st--reserved-line-regexp view)
+    (when (string-match twincat-st--structure-line-regexp view)
       (twincat-st--refuse view (match-beginning 0)
                           "`%s' has no place in a %s, which holds a declaration alone"
                           (match-string 0 view)
@@ -705,7 +890,7 @@ position in VIEW."
 ;; `write-contents-functions', which merges and writes the bytes
 ;; itself.
 
-(defconst twincat-st--object-file-regexp "\\.Tc\\(?:DUT\\|GVL\\|POU\\)\\'"
+(defconst twincat-st--object-file-regexp "\\.Tc\\(?:DUT\\|GVL\\|IO\\|POU\\)\\'"
   "Names of the object files twincat-st shows as views.")
 
 (defvar-local twincat-st--bytes nil
@@ -810,11 +995,11 @@ a `user-error', writing nothing."
 ;;;###autoload
 (define-derived-mode twincat-st-mode prog-mode "TwinCAT-ST"
   "Major mode for the ST view of a TwinCAT object file.
-Visiting a `.TcPOU', `.TcDUT' or `.TcGVL' file shows its ST view;
-saving maps the view back onto the file, rewriting only what changed.
-After a save, and on `revert-buffer', the view is re-rendered from the
-file.  \\[twincat-st-open-xml] shows the file's XML.  An object file of
-a kind not supported yet is shown as it is, read-only."
+Visiting a `.TcPOU', `.TcDUT', `.TcGVL' or `.TcIO' file shows its ST
+view; saving maps the view back onto the file, rewriting only what
+changed.  After a save, and on `revert-buffer', the view is re-rendered
+from the file.  \\[twincat-st-open-xml] shows the file's XML.  An object
+file of a kind not supported yet is shown as it is, read-only."
   (twincat-st--setup-editing)
   (when (and buffer-file-name
              (string-match-p twincat-st--object-file-regexp buffer-file-name))
@@ -829,7 +1014,7 @@ a kind not supported yet is shown as it is, read-only."
                 (error-message-string err))))))
 
 ;;;###autoload
-(add-to-list 'auto-mode-alist '("\\.Tc\\(?:DUT\\|GVL\\|POU\\)\\'" . twincat-st-mode))
+(add-to-list 'auto-mode-alist '("\\.Tc\\(?:DUT\\|GVL\\|IO\\|POU\\)\\'" . twincat-st-mode))
 
 ;;;###autoload
 (defun twincat-st-open-xml (file)

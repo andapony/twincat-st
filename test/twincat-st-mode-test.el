@@ -437,6 +437,15 @@ DOC is its docstring.  Indentation in LINES is written with tabs."
     (twincat-st-mode)
     (should (equal (mapcar #'car (funcall imenu-create-index-function)) '("ST_A")))))
 
+(ert-deftest twincat-st-mode-test-interface-view ()
+  "An interface's view lists its members and re-indents unchanged."
+  (twincat-st-mode-test-with-fixture "I_Lamp.view"
+    (should (equal (mapcar #'car (funcall imenu-create-index-function))
+                   '("I_Lamp" "Toggle" "Level" "Switch")))
+    (let ((text (buffer-string)))
+      (indent-region (point-min) (point-max))
+      (should (equal (buffer-string) text)))))
+
 (ert-deftest twincat-st-mode-test-which-function-names-the-member ()
   "`which-function' names the member at point, else the object."
   (require 'which-func)
