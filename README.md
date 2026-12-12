@@ -36,3 +36,14 @@ changes, and diffs read as ST:
 with, once per machine and with `bin/twincat-st` on your `PATH`:
 
     git config --global diff.twincat-st.textconv "twincat-st show"
+
+## Checking against XAE
+
+`make check` runs the tests.  `make xae-check` proves the writer against
+TwinCAT XAE itself on a Windows VM, on demand and before a release: per
+object file it makes six edits through the package, has XAE make the
+same through its Automation Interface, and compares the files.  It needs
+`TWINCAT_ST_XAE_HOST` (ssh alias), `TWINCAT_ST_XAE_DIR` (a scratch PLC
+project in the share the VM sees) and `TWINCAT_ST_XAE_SOLUTION` (its
+solution, as a path on the VM); `TWINCAT_ST_XAE_FILES` adds object files
+to the fixtures.  See `xae/twincat-st-xae.el`.
