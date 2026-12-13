@@ -384,7 +384,7 @@ In BODY, `file' is the copy's name."
 0|END_FUNCTION_BLOCK"
   "FB_Lamp.TcPOU's view as the mode shows it.")
 
-(defun twincat-st-member-indent-test-lamp (&optional edited)
+(defun twincat-st-member-indent-test-lamp-shown (&optional edited)
   "Return `twincat-st-member-indent-test-lamp', EDITED as in its fixture."
   (if edited
       (string-replace "2|Level := brightness;"
@@ -396,7 +396,7 @@ In BODY, `file' is the copy's name."
   "Visiting an object file shows its members indented, unmodified."
   (twincat-st-member-indent-test-visiting "FB_Lamp.TcPOU"
     (should (equal (twincat-st-member-indent-test-shown)
-                   (twincat-st-member-indent-test-lamp)))
+                   (twincat-st-member-indent-test-lamp-shown)))
     (should-not (buffer-modified-p))))
 
 (ert-deftest twincat-st-member-indent-test-saving-writes-the-text-alone ()
@@ -415,7 +415,7 @@ In BODY, `file' is the copy's name."
     (should (equal (twincat-st-test-bytes file)
                    (twincat-st-test-bytes (twincat-st-test-edited "FB_Lamp.TcPOU"))))
     (should (equal (twincat-st-member-indent-test-shown)
-                   (twincat-st-member-indent-test-lamp t)))
+                   (twincat-st-member-indent-test-lamp-shown t)))
     (should-not (buffer-modified-p))))
 
 (ert-deftest twincat-st-member-indent-test-revert-shows-the-new-file ()
@@ -426,7 +426,7 @@ In BODY, `file' is the copy's name."
     (revert-buffer t t)
     (should twincat-st-member-indent-mode)
     (should (equal (twincat-st-member-indent-test-shown)
-                   (twincat-st-member-indent-test-lamp t)))))
+                   (twincat-st-member-indent-test-lamp-shown t)))))
 
 (ert-deftest twincat-st-member-indent-test-recovery-shows-it ()
   "Recovering an auto-saved view shows its members indented."
@@ -445,8 +445,39 @@ In BODY, `file' is the copy's name."
               (recover-this-file))
             (should twincat-st-member-indent-mode)
             (should (equal (twincat-st-member-indent-test-shown)
-                           (twincat-st-member-indent-test-lamp t))))
+                           (twincat-st-member-indent-test-lamp-shown t))))
         (when (file-exists-p auto-save) (delete-file auto-save))))))
+
+(ert-deftest twincat-st-member-indent-test-turned-on-by-hand-survives-revert ()
+  "Turned on by hand, the mode stays on through revert and recovery."
+  (twincat-st-test-with-temp-copy file "FB_Lamp.TcPOU"
+    (let* ((make-backup-files nil)
+           (buffer (find-file-noselect file)))
+      (unwind-protect
+          (with-current-buffer buffer
+            (twincat-st-member-indent-mode 1)
+            (copy-file (twincat-st-test-edited "FB_Lamp.TcPOU") file t)
+            (set-file-times file (time-add (current-time) 10))
+            (revert-buffer t t)
+            (should twincat-st-member-indent-mode)
+            (should (equal (twincat-st-member-indent-test-shown)
+                           (twincat-st-member-indent-test-lamp-shown t)))
+            (search-forward "END_METHOD")
+            (delete-region (line-beginning-position) (1+ (line-end-position)))
+            (should (string-suffix-p "\
+0|METHOD Toggle
+1|lit := NOT lit;
+1|
+1|IF NOT lit THEN
+1|	brightness := 0;
+1|END_IF
+1|END_FUNCTION_BLOCK" (twincat-st-member-indent-test-shown)))
+            (twincat-st-member-indent-mode -1)
+            (revert-buffer t t)
+            (should-not twincat-st-member-indent-mode)
+            (should-not (string-match-p "^[12]|" (twincat-st-member-indent-test-shown))))
+        (with-current-buffer buffer (set-buffer-modified-p nil))
+        (kill-buffer buffer)))))
 
 (ert-deftest twincat-st-member-indent-test-folding-keeps-it ()
   "Folding a member and showing it again leaves it indented as before."
@@ -458,7 +489,7 @@ In BODY, `file' is the copy's name."
     (outline-hide-sublevels 1)
     (outline-show-all)
     (should (equal (twincat-st-member-indent-test-shown)
-                   (twincat-st-member-indent-test-lamp)))
+                   (twincat-st-member-indent-test-lamp-shown)))
     (should-not (buffer-modified-p))))
 
 (provide 'twincat-st-member-indent-test)
