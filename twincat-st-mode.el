@@ -668,6 +668,122 @@ and LOOKING-AT."
                  twincat-st-font-lock-keywords-3)
                 nil t)))
 
+;;;; Member contents indented on screen
+
+;; The view's text keeps every member's contents at column 0, as the
+;; object file holds them.  This mode only shows them indented: each
+;; line gets a `line-prefix' of one tab inside a METHOD or PROPERTY and
+;; two inside a GET or SET.  The text, the writer and indentation are
+;; untouched.
+;;
+;; Each line carries its state as the `twincat-st--member-indent' text
+;; property: (TABS INSIDE STRING COMMENT), the tabs it shows, the tabs
+;; the line after it shows unless it is itself a member line, and the
+;; string and comment (nested comments by depth) it starts inside, as
+;; `syntax-ppss' gives them.  After a change, lines are worked
+;; out again from the changed line on, and only until a line past the
+;; change keeps its state: everything below it is unchanged too.
+
+(defconst twincat-st--member-open-regexp
+  (twincat-st--header-regexp twincat-st--member-keywords)
+  "A member's header line.")
+
+(defun twincat-st--member-line-regexp (words)
+  "Return a regexp for a line holding one of WORDS alone.
+Lenient like `twincat-st--reserved-line-regexp': indented, any case."
+  (concat "^[ \t]*" (regexp-opt words) "[ \t]*$"))
+
+(defconst twincat-st--member-close-regexp
+  (twincat-st--member-line-regexp '("END_METHOD" "END_PROPERTY")))
+
+(defconst twincat-st--accessor-open-regexp
+  (twincat-st--member-line-regexp '("GET" "SET")))
+
+(defconst twincat-st--accessor-close-regexp
+  (twincat-st--member-line-regexp '("END_GET" "END_SET")))
+
+(defconst twincat-st--member-indent-properties
+  '(line-prefix wrap-prefix twincat-st--member-indent)
+  "The text properties this mode puts on the buffer.")
+
+(defun twincat-st--member-indent-state (inside)
+  "Return the state of the line at point, the line above leaving INSIDE."
+  (let* ((case-fold-search t)
+         (ppss (syntax-ppss))
+         (text (list (nth 3 ppss) (nth 4 ppss))))
+    (append
+     (cond
+      ((nth 8 ppss) (list inside inside))
+      ((looking-at-p twincat-st--member-open-regexp) (list 0 1))
+      ((looking-at-p twincat-st--member-close-regexp) (list 0 0))
+      ((and (> inside 0) (looking-at-p twincat-st--accessor-open-regexp))
+       (list 1 2))
+      ((and (> inside 0) (looking-at-p twincat-st--accessor-close-regexp))
+       (list 1 1))
+      (t (list inside inside)))
+     text)))
+
+(defun twincat-st--member-indent-update (beg end &rest _)
+  "Show again the member indentation of the lines from BEG's on.
+Through END at least, then until a line keeps its state.  For
+`after-change-functions' too."
+  (save-excursion
+    (save-restriction
+      (widen)
+      (with-silent-modifications
+        (goto-char beg)
+        (beginning-of-line)
+        (let ((inside (if (bobp) 0
+                        (or (nth 1 (get-text-property
+                                    (1- (point)) 'twincat-st--member-indent))
+                            0)))
+              (done nil))
+          (while (not (or done (eobp)))
+            (let* ((state (twincat-st--member-indent-state inside))
+                   (line-end (min (point-max) (1+ (line-end-position)))))
+              (if (and (> (point) end)
+                       (equal state (get-text-property
+                                     (point) 'twincat-st--member-indent)))
+                  (setq done t)
+                (let ((prefix (and (> (car state) 0)
+                                   (make-string (car state) ?\t))))
+                  (add-text-properties
+                   (point) line-end
+                   (list 'line-prefix prefix 'wrap-prefix prefix
+                         'twincat-st--member-indent state)))
+                (setq inside (nth 1 state))
+                (forward-line 1)))))))))
+
+(defun twincat-st--member-indent-strip (text)
+  "Return TEXT, a copy from the buffer, without this mode's properties."
+  (when (stringp text)
+    (remove-list-of-text-properties 0 (length text)
+                                    twincat-st--member-indent-properties text))
+  text)
+
+;;;###autoload
+(define-minor-mode twincat-st-member-indent-mode
+  "Show the contents of each member indented, on screen only.
+Lines inside a METHOD or PROPERTY show one tab in, lines inside a GET
+or SET two.  The buffer's text is not changed: what is saved, copied
+and indented is still the text at column 0.  To have it in every
+view, add it to `twincat-st-mode-hook'."
+  :lighter nil
+  (with-silent-modifications
+    (remove-list-of-text-properties (point-min) (point-max)
+                                    twincat-st--member-indent-properties))
+  (if twincat-st-member-indent-mode
+      (progn
+        (add-hook 'after-change-functions
+                  #'twincat-st--member-indent-update nil t)
+        (add-function :filter-return (local 'filter-buffer-substring-function)
+                      #'twincat-st--member-indent-strip)
+        (twincat-st--member-indent-update (point-min) (point-max)))
+    (remove-hook 'after-change-functions
+                 #'twincat-st--member-indent-update t)
+    (remove-function (local 'filter-buffer-substring-function)
+                     #'twincat-st--member-indent-strip)))
+
 ;;;###autoload
 (add-to-list 'auto-mode-alist '("\\.st\\'" . twincat-st-mode))
 
