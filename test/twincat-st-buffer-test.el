@@ -39,6 +39,12 @@ In BODY, `file' is the copy's name.  Backups are made beside it."
                                     (twincat-st-test-sibling fixture ".view")))))
       (should-not (buffer-modified-p)))))
 
+(ert-deftest twincat-st-buffer-test-visiting-leaves-point-at-the-start ()
+  "Visiting an object file leaves point at the start of the view."
+  (dolist (fixture twincat-st-test-fixtures)
+    (twincat-st-buffer-test-visiting fixture
+      (should (equal (cons fixture (point)) (cons fixture (point-min)))))))
+
 (ert-deftest twincat-st-buffer-test-saving-an-edit-writes-the-expected-file ()
   "Editing the view and saving writes the expected bytes."
   (dolist (fixture twincat-st-test-fixtures)
